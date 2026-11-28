@@ -38,8 +38,15 @@
 #include <QGraphicsOpacityEffect>
 #include <QPropertyAnimation>
 
+#include <memory>
+
 namespace
 {
+QString temporaryImageFileTemplate()
+{
+    return QDir::tempPath() + "/" + qvApp->applicationName() + "-XXXXXX";
+}
+
 struct UrlDownload : QTemporaryFile
 {
     QString writeError;
@@ -1038,7 +1045,7 @@ void MainWindow::openUrl(const QUrl &url)
     };
 
     auto *tempFile = new UrlDownload;
-    tempFile->setFileTemplate(QDir::tempPath() + "/" + qvApp->applicationName() + "-XXXXXX");
+    tempFile->setFileTemplate(temporaryImageFileTemplate());
     if (!tempFile->open())
     {
         const auto error = tempFile->errorString();
@@ -1332,7 +1339,8 @@ void MainWindow::copy()
 
 void MainWindow::paste()
 {
-    const QMimeData *mimeData = QApplication::clipboard()->mimeData();
+    const auto *clipboard = QApplication::clipboard();
+    const QMimeData *mimeData = clipboard->mimeData();
     if (mimeData == nullptr)
         return;
 
@@ -1347,7 +1355,50 @@ void MainWindow::paste()
         }
     }
 
-    graphicsView->loadMimeData(mimeData);
+    if (mimeData->hasUrls())
+    {
+        graphicsView->loadMimeData(mimeData);
+        return;
+    }
+
+    const QImage image = clipboard->image();
+    if (image.isNull())
+        return;
+
+    auto tempFile = std::make_unique<QTemporaryFile>(temporaryImageFileTemplate());
+    const auto showFileError = [this](const QString &error) {
+        QMessageBox::critical(this, tr("Error"), tr("Error saving temporary file: %1").arg(error));
+    };
+    if (!tempFile->open())
+    {
+        showFileError(tempFile->errorString());
+        return;
+    }
+
+    QImageWriter writer(tempFile.get(), "png");
+    if (!writer.write(image))
+    {
+        showFileError(writer.errorString());
+        return;
+    }
+    if (!tempFile->flush())
+    {
+        showFileError(tempFile->errorString());
+        return;
+    }
+
+    tempFile->close();
+    // Renaming releases the native handle while keeping automatic removal enabled.
+    const auto path = tempFile->fileName() + ".png";
+    if (!tempFile->rename(path))
+    {
+        showFileError(tempFile->errorString());
+        return;
+    }
+
+    tempFile->setParent(qvApp);
+    tempFile.release();
+    openFile(path);
 }
 
 void MainWindow::rename()
