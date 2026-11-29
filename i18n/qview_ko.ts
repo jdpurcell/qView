@@ -40,6 +40,10 @@
         <translation>없음</translation>
     </message>
     <message>
+        <source>Commands</source>
+        <translation>명령</translation>
+    </message>
+    <message>
         <source>Open With</source>
         <translation>다음으로 열기</translation>
     </message>
@@ -396,6 +400,24 @@
     <message>
         <source>URL of a supported image file:</source>
         <translation>지원되는 이미지 파일의 URL:</translation>
+    </message>
+    <message>
+        <source>Run Command</source>
+        <translation>명령 실행</translation>
+    </message>
+    <message>
+        <source>Run &quot;%1&quot; on &quot;%2&quot;?</source>
+        <translation>“%2”에 대해 “%1”을(를) 실행하시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Could Not Run Command</source>
+        <translation>명령을 실행할 수 없음</translation>
+    </message>
+    <message>
+        <source>Could not start &quot;%1&quot;.
+%2</source>
+        <translation>“%1”을(를) 시작할 수 없습니다.
+%2</translation>
     </message>
     <message>
         <source>Can&apos;t delete %1:
@@ -1106,6 +1128,10 @@ No write permission or file is read-only.</source>
         <translation>형식</translation>
     </message>
     <message>
+        <source>Commands</source>
+        <translation>명령</translation>
+    </message>
+    <message>
         <source>System Language</source>
         <translation>시스템 언어</translation>
     </message>
@@ -1276,6 +1302,82 @@ No write permission or file is read-only.</source>
     <message>
         <source>Navigate</source>
         <translation>탐색</translation>
+    </message>
+    <message>
+        <source>Program</source>
+        <translation>프로그램</translation>
+    </message>
+    <message>
+        <source>Arguments</source>
+        <translation>인수</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>추가</translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <translation>편집</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>제거</translation>
+    </message>
+    <message>
+        <source>Move Up</source>
+        <translation>위로 이동</translation>
+    </message>
+    <message>
+        <source>Move Down</source>
+        <translation>아래로 이동</translation>
+    </message>
+    <message>
+        <source>Add Command</source>
+        <translation>명령 추가</translation>
+    </message>
+    <message>
+        <source>Edit Command</source>
+        <translation>명령 편집</translation>
+    </message>
+    <message>
+        <source>Browse...</source>
+        <translation>찾아보기...</translation>
+    </message>
+    <message>
+        <source>Choose Program</source>
+        <translation>프로그램 선택</translation>
+    </message>
+    <message>
+        <source>Open Application Bundle</source>
+        <translation>앱 번들 열기</translation>
+    </message>
+    <message>
+        <source>Application bundles cannot be run directly. Use /usr/bin/open to launch this app and replace the existing arguments?</source>
+        <translation>앱 번들은 직접 실행할 수 없습니다. /usr/bin/open으로 이 앱을 실행하고 기존 인수를 바꾸시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Insert Placeholder</source>
+        <translation>자리표시자 삽입</translation>
+    </message>
+    <message>
+        <source>File Path</source>
+        <translation>파일 경로</translation>
+    </message>
+    <message>
+        <source>Prompt for confirmation before running</source>
+        <translation>실행 전에 확인 요청</translation>
+    </message>
+    <message>
+        <source>Options</source>
+        <translation>옵션</translation>
+    </message>
+    <message>
+        <source>Remove Command</source>
+        <translation>명령 제거</translation>
+    </message>
+    <message>
+        <source>Remove &quot;%1&quot;?</source>
+        <translation>“%1”을(를) 제거하시겠습니까?</translation>
     </message>
 </context>
 <context>

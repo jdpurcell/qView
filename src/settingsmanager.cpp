@@ -1,4 +1,5 @@
 #include "settingsmanager.h"
+#include "customcommand.h"
 #include "qvnamespace.h"
 
 #include <QSettings>
@@ -283,4 +284,5 @@ void SettingsManager::initializeSettingsLibrary()
 #endif
     settingsLibrary.insert("cursorautohidefullscreenenabled", {true, {}});
     settingsLibrary.insert("cursorautohidefullscreendelay", {2, {}});
+    settingsLibrary.insert(CustomCommand::settingKey, {QVariantList{}, {}});
 }

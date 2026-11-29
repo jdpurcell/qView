@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "customcommand.h"
 #include "ui_mainwindow.h"
 #include "qvapplication.h"
 #include "qvcocoafunctions.h"
@@ -16,6 +17,7 @@
 #include <QCoreApplication>
 #include <QFileSystemWatcher>
 #include <QProcess>
+#include <QPointer>
 #include <QDesktopServices>
 #include <QContextMenuEvent>
 #include <QImageReader>
@@ -166,6 +168,7 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState) :
 #ifdef Q_OS_MACOS
     actionManager.addCloneOfAction(contextMenu, "openwithplaceholder");
 #endif
+    actionManager.addCommandsMenu(contextMenu, this);
     actionManager.addCloneOfAction(contextMenu, "opencontainingfolder");
     actionManager.addCloneOfAction(contextMenu, "showfileinfo");
     contextMenu->addSeparator();
@@ -217,7 +220,6 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState) :
     connect(&qvApp->getShortcutManager(), &ShortcutManager::shortcutsUpdated, this, &MainWindow::shortcutsUpdated);
     connect(&qvApp->getSettingsManager(), &SettingsManager::settingsUpdated, this, &MainWindow::settingsUpdated);
     settingsUpdated();
-    shortcutsUpdated();
 
     // Timer for delayed-load Open With menu
     populateOpenWithTimer = new QTimer(this);
@@ -483,6 +485,8 @@ void MainWindow::settingsUpdated()
 
     updateMenuBarVisible();
 
+    shortcutsUpdated();
+
     // repaint in case background color changed
     update();
 }
@@ -498,7 +502,20 @@ void MainWindow::shortcutsUpdated()
         if (action->shortcuts().contains(QKeySequence(Qt::Key_Escape)))
         {
             escShortcut->setKey({});
-            break;
+            return;
+        }
+    }
+    if (canRunCustomCommand())
+    {
+        const auto commands = qvApp->getSettingsManager().getSetting(CustomCommand::settingKey).toList();
+        for (const auto &value : commands)
+        {
+            const auto command = CustomCommand::fromVariant(value);
+            if (ShortcutManager::stringListToKeySequenceList(command.shortcuts).contains(QKeySequence(Qt::Key_Escape)))
+            {
+                escShortcut->setKey({});
+                return;
+            }
         }
     }
 }
@@ -606,6 +623,9 @@ void MainWindow::disableActions()
             }
         }
     }
+
+    emit customCommandAvailabilityChanged(canRunCustomCommand());
+    shortcutsUpdated();
 
     const auto &openWithMenus = qvApp->getActionManager().getAllClonesOfMenu("openwith", this);
     for (const auto &menu : openWithMenus)
@@ -1158,6 +1178,63 @@ void MainWindow::pickUrl()
 void MainWindow::reloadFile()
 {
     graphicsView->reloadFile();
+}
+
+bool MainWindow::canRunCustomCommand() const
+{
+    return getIsPixmapLoaded() && !getCurrentFileDetails().fileInfo.filePath().isEmpty();
+}
+
+void MainWindow::runCustomCommand(const CustomCommand &command)
+{
+    if (!canRunCustomCommand() || command.program.isEmpty())
+        return;
+
+    const auto file = getCurrentFileDetails().fileInfo;
+    if (command.confirm && QMessageBox::question(
+        this,
+        tr("Run Command"),
+        tr("Run \"%1\" on \"%2\"?").arg(command.name, file.fileName()),
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No
+    ) != QMessageBox::Yes)
+        return;
+
+    // Substitute after splitting so the path is never interpreted as argument syntax.
+    auto arguments = QProcess::splitCommand(command.arguments);
+    const auto filePath = QDir::toNativeSeparators(file.absoluteFilePath());
+    for (auto &argument : arguments)
+        argument.replace(CustomCommand::filePathPlaceholder, filePath);
+
+    auto *launch = new QFutureWatcher<QString>(qvApp);
+    connect(launch, &QFutureWatcher<QString>::finished, qvApp, [launch, window = QPointer<MainWindow>(this), name = command.name] {
+        const auto detail = launch->result();
+        launch->deleteLater();
+        if (detail.isEmpty() || qvApp->getIsApplicationQuitting())
+            return;
+
+        auto *message = new QMessageBox(
+            QMessageBox::Critical,
+            tr("Could Not Run Command"),
+            tr("Could not start \"%1\".\n%2").arg(name, detail),
+            QMessageBox::Ok,
+            window
+        );
+        message->setTextFormat(Qt::PlainText);
+        message->setAttribute(Qt::WA_DeleteOnClose);
+        message->open();
+    });
+
+    launch->setFuture(QtConcurrent::run([program = command.program, arguments, directory = file.absolutePath()] {
+        QProcess process;
+        process.setProgram(program);
+        process.setArguments(arguments);
+        process.setWorkingDirectory(directory);
+        process.setStandardInputFile(QProcess::nullDevice());
+        process.setStandardOutputFile(QProcess::nullDevice());
+        process.setStandardErrorFile(QProcess::nullDevice());
+        return process.startDetached() ? QString() : process.errorString();
+    }));
 }
 
 void MainWindow::openWith(const OpenWith::OpenWithItem &openWithItem)

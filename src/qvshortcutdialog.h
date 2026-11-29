@@ -3,6 +3,7 @@
 
 #include <QDialog>
 #include <QAbstractButton>
+#include <functional>
 #include "shortcutmanager.h"
 
 namespace Ui {
@@ -14,16 +15,18 @@ class QVShortcutDialog : public QDialog
     Q_OBJECT
 
 public:
-    using GetTransientShortcutCallback = std::function<QStringList(int)>;
+    using FindConflict = std::function<QString(const QKeySequence &)>;
 
-    explicit QVShortcutDialog(int index, const GetTransientShortcutCallback getTransientShortcutCallback, QWidget *parent = nullptr);
+    explicit QVShortcutDialog(
+        const QStringList &shortcuts,
+        const QStringList *defaultShortcuts,
+        FindConflict findConflict,
+        QWidget *parent = nullptr
+    );
     ~QVShortcutDialog() override;
 
-    QString shortcutAlreadyBound(const QKeySequence &chosenSequence, const QString &exemptShortcut);
-    void acceptValidated();
-
 signals:
-    void shortcutsListChanged(int index, QStringList shortcutsStringList);
+    void shortcutsListChanged(const QStringList &shortcuts);
 
 private slots:
     void buttonBoxClicked(QAbstractButton *button);
@@ -33,9 +36,8 @@ private:
 
     Ui::QVShortcutDialog *ui;
 
-    ShortcutManager::SShortcut shortcutObject;
-    int index {0};
-    GetTransientShortcutCallback getTransientShortcutCallback;
+    QStringList defaultShortcuts;
+    FindConflict findConflict;
 };
 
 #endif // QVSHORTCUTDIALOG_H

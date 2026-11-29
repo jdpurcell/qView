@@ -1,14 +1,19 @@
 #include "qvshortcutdialog.h"
 #include "ui_qvshortcutdialog.h"
-#include "qvapplication.h"
 
 #include <QMessageBox>
+#include <QPushButton>
 
-#include <QDebug>
-
-QVShortcutDialog::QVShortcutDialog(int index, GetTransientShortcutCallback getTransientShortcutCallback, QWidget *parent) :
+QVShortcutDialog::QVShortcutDialog(
+    const QStringList &shortcuts,
+    const QStringList *defaultShortcuts,
+    FindConflict findConflict,
+    QWidget *parent
+) :
     QDialog(parent),
-    ui(new Ui::QVShortcutDialog)
+    ui(new Ui::QVShortcutDialog),
+    defaultShortcuts(defaultShortcuts ? *defaultShortcuts : QStringList{}),
+    findConflict(std::move(findConflict))
 {
     ui->setupUi(this);
 
@@ -17,10 +22,8 @@ QVShortcutDialog::QVShortcutDialog(int index, GetTransientShortcutCallback getTr
 
     connect(ui->buttonBox, &QDialogButtonBox::clicked, this, &QVShortcutDialog::buttonBoxClicked);
 
-    shortcutObject = qvApp->getShortcutManager().getShortcutsList().value(index);
-    this->index = index;
-    this->getTransientShortcutCallback = getTransientShortcutCallback;
-    ui->keySequenceEdit->setKeySequence(getTransientShortcutCallback(index).join(", "));
+    ui->buttonBox->button(QDialogButtonBox::RestoreDefaults)->setVisible(defaultShortcuts != nullptr);
+    ui->keySequenceEdit->setKeySequence(shortcuts.join(", "));
     ui->keySequenceEdit->setClearButtonEnabled(true);
 }
 
@@ -44,11 +47,12 @@ void QVShortcutDialog::buttonBoxClicked(QAbstractButton *button)
     if (ui->buttonBox->buttonRole(button) == QDialogButtonBox::AcceptRole)
     {
         QStringList shortcutsStringList = ui->keySequenceEdit->keySequence().toString().split(", ");
+        shortcutsStringList.removeDuplicates();
         const auto sequenceList = ShortcutManager::stringListToKeySequenceList(shortcutsStringList);
 
         for (const auto &sequence : sequenceList)
         {
-            auto conflictingShortcut = shortcutAlreadyBound(sequence, shortcutObject.name);
+            const auto conflictingShortcut = sequence.isEmpty() ? QString{} : findConflict(sequence);
             if (!conflictingShortcut.isEmpty())
             {
                 QString nativeShortcutString = sequence.toString(QKeySequence::NativeText);
@@ -57,34 +61,11 @@ void QVShortcutDialog::buttonBoxClicked(QAbstractButton *button)
             }
         }
 
-        acceptValidated();
-
-        emit shortcutsListChanged(index, shortcutsStringList);
+        emit shortcutsListChanged(shortcutsStringList);
+        QDialog::done(QDialog::Accepted);
     }
     else if (ui->buttonBox->buttonRole(button) == QDialogButtonBox::ResetRole)
     {
-        ui->keySequenceEdit->setKeySequence(shortcutObject.defaultShortcuts.join(", "));
+        ui->keySequenceEdit->setKeySequence(defaultShortcuts.join(", "));
     }
-}
-
-QString QVShortcutDialog::shortcutAlreadyBound(const QKeySequence &chosenSequence, const QString &exemptShortcut)
-{
-    if (chosenSequence.isEmpty())
-        return "";
-
-    const auto &shortcutsList = qvApp->getShortcutManager().getShortcutsList();
-    for (int i = 0; i < shortcutsList.length(); i++)
-    {
-        const auto &shortcut = shortcutsList.value(i);
-        const auto sequenceList = ShortcutManager::stringListToKeySequenceList(getTransientShortcutCallback(i));
-
-        if (sequenceList.contains(chosenSequence) && shortcut.name != exemptShortcut)
-            return shortcut.readableName;
-    }
-    return "";
-}
-
-void QVShortcutDialog::acceptValidated()
-{
-    QDialog::done(1);
 }

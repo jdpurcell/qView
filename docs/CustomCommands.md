@@ -1,0 +1,135 @@
+# Custom commands
+
+Custom commands let you run an external program or script while viewing an image. You can use them to open the image in an editor, convert it with a command-line tool, or run a script of your own.
+
+## Add and run a command
+
+1. Open **Settings → Commands** and choose **Add**.
+2. Enter a **Name** for the menu and a **Program** to run. Use **Browse** to select an executable, or enter its path or a program name available on your system's PATH. On macOS, Browse can also select an app bundle and configure it to launch through `/usr/bin/open`.
+3. Enter the **Arguments** the program should receive. New commands start with `%FilePath%`, which qView replaces with the full path to the open image. Write it exactly as shown. Quotes around the placeholder are optional, even when the image path contains spaces. Use double quotes around literal arguments containing spaces, such as `"C:\My Scripts\edit.ps1"`. Remove the placeholder if your command doesn't need the path. You can add it back with **Insert Placeholder → File Path**.
+4. Optionally assign a keyboard shortcut or enable **Prompt for confirmation before running**. Choose **OK** in the command dialog, then save your settings.
+
+With an image open, choose your command from **File → Commands**, the **Commands** submenu in the right-click menu, or its assigned keyboard shortcut. The program starts in the image's folder, so use absolute paths for scripts or other files stored elsewhere. qView reports errors that prevent the program from starting. It leaves the program running independently and does not wait for it to finish or check its exit code or output. If a program starts but fails during its work, try running it from a terminal to see its output.
+
+## Example on Windows, macOS, and Linux
+
+These commands toggle smooth scaling between **Disabled** and **Bilinear**. Any value other than Disabled, including Expensive, switches to Disabled first.
+
+Use **Toggle Smooth Scaling** as the command name. These scripts don't use the image path, so remove the default `%FilePath%` from **Arguments**. Keep an image open when running the command and zoom in to see the difference.
+
+### Windows
+
+Save this as `ToggleSmoothScaling.ps1`.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$key = 'HKCU:\SOFTWARE\qView\qView-JDP\options'
+
+# Read the current setting.
+$value = Get-ItemPropertyValue -LiteralPath $key -Name 'smoothscalingmode'
+
+# Choose the new value.
+$newValue = if ($value -eq '0') { '1' } else { '0' }
+
+# Save the setting.
+Set-ItemProperty -LiteralPath $key -Name 'smoothscalingmode' -Value $newValue
+
+# Tell qView to reload its settings.
+$reloadEvent = $null
+if ([System.Threading.EventWaitHandle]::TryOpenExisting('Local\qView.ReloadSettings', [ref]$reloadEvent)) {
+    [void]$reloadEvent.Set()
+    $reloadEvent.Dispose()
+}
+```
+
+Set **Program** to `powershell.exe` and **Arguments** to the following, replacing the example path with the full path to your script.
+
+```text
+-NoProfile -ExecutionPolicy Bypass -File "C:\Scripts\ToggleSmoothScaling.ps1"
+```
+
+### macOS
+
+Save this as `ToggleSmoothScaling.sh`.
+
+```sh
+#!/bin/sh
+set -eu
+
+domain=com.qview.qView-JDP
+key=options.smoothscalingmode
+
+# Read the current setting.
+value=$(/usr/bin/defaults read "$domain" "$key")
+
+# Choose the new value.
+case "$value" in
+    0) new_value=1 ;;
+    *) new_value=0 ;;
+esac
+
+# Save the setting.
+/usr/bin/defaults write "$domain" "$key" -int "$new_value"
+
+# Tell qView to reload its settings.
+/usr/bin/notifyutil -p com.interversehq.qView.ReloadSettings
+```
+
+Make the script executable with `chmod +x /path/to/ToggleSmoothScaling.sh`. Set **Program** to the script's full path and leave **Arguments** empty.
+
+### Linux
+
+Save this as `ToggleSmoothScaling.sh`.
+
+```sh
+#!/bin/sh
+set -eu
+
+config=${1:-"${XDG_CONFIG_HOME:-$HOME/.config}/qView/qView-JDP.conf"}
+tmp=$(mktemp "$config.XXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+
+# Read and update only the setting under [options].
+if ! awk '
+    /^[[:space:]]*\[/ {
+        in_options = ($0 ~ /^[[:space:]]*\[options\][[:space:]]*$/)
+    }
+    in_options && /^[[:space:]]*smoothscalingmode[[:space:]]*=/ {
+        # Read the current setting.
+        value = $0
+        sub(/^[^=]*=[[:space:]]*/, "", value)
+        sub(/[[:space:]]*$/, "", value)
+
+        # Choose the new value.
+        new_value = (value == "0" ? 1 : 0)
+        $0 = "smoothscalingmode=" new_value
+        found++
+    }
+    { print }
+    END { if (found != 1) exit 1 }
+' "$config" > "$tmp"; then
+    printf '%s\n' 'Expected one smoothscalingmode entry under [options].' >&2
+    exit 1
+fi
+
+# Save the setting.
+mv -- "$tmp" "$config"
+
+# Tell qView to reload its settings.
+if command -v gdbus >/dev/null 2>&1; then
+    gdbus emit --session --object-path /com/interversehq/qView \
+        --signal com.interversehq.qView.ReloadSettings
+fi
+```
+
+Make the script executable with `chmod +x /path/to/ToggleSmoothScaling.sh`. Set **Program** to the script's full path and leave **Arguments** empty for the default config location.
+
+If you use an AppImage portable config directory, enter the full path to `qView-JDP.conf` in **Arguments**. For example, if your AppImage is at `/home/alex/My Apps/qView.AppImage`, enter:
+
+```text
+"/home/alex/My Apps/qView.AppImage.config/qView/qView-JDP.conf"
+```
+
+Replace the example path with your own. Keep the double quotes if the path contains spaces. You can also use **Arguments** this way for any other custom config location.
+
+The script uses `awk` to edit the setting. Live reload uses `gdbus` on your desktop session bus. If `gdbus` is unavailable, switch away from qView and back after running the command.

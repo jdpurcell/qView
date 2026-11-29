@@ -40,6 +40,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Commands</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Open With</source>
         <translation type="unfinished"></translation>
     </message>
@@ -393,6 +397,23 @@
     </message>
     <message>
         <source>URL of a supported image file:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Run Command</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Run &quot;%1&quot; on &quot;%2&quot;?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could Not Run Command</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not start &quot;%1&quot;.
+%2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1095,6 +1116,10 @@ No write permission or file is read-only.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Commands</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>System Language</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1264,6 +1289,82 @@ No write permission or file is read-only.</source>
     </message>
     <message>
         <source>Navigate</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Program</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Arguments</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move Up</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move Down</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Add Command</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Edit Command</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Browse...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose Program</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open Application Bundle</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Application bundles cannot be run directly. Use /usr/bin/open to launch this app and replace the existing arguments?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Insert Placeholder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File Path</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Prompt for confirmation before running</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Options</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remove Command</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remove &quot;%1&quot;?</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

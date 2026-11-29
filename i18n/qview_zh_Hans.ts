@@ -40,6 +40,10 @@
         <translation>空</translation>
     </message>
     <message>
+        <source>Commands</source>
+        <translation>命令</translation>
+    </message>
+    <message>
         <source>Open With</source>
         <translation>打开方式</translation>
     </message>
@@ -395,6 +399,24 @@
     <message>
         <source>URL of a supported image file:</source>
         <translation>受支持的图像文件URL:</translation>
+    </message>
+    <message>
+        <source>Run Command</source>
+        <translation>运行命令</translation>
+    </message>
+    <message>
+        <source>Run &quot;%1&quot; on &quot;%2&quot;?</source>
+        <translation>要对“%2”运行“%1”吗？</translation>
+    </message>
+    <message>
+        <source>Could Not Run Command</source>
+        <translation>无法运行命令</translation>
+    </message>
+    <message>
+        <source>Could not start &quot;%1&quot;.
+%2</source>
+        <translation>无法启动“%1”。
+%2</translation>
     </message>
     <message>
         <source>Can&apos;t delete %1:
@@ -1105,6 +1127,10 @@ No write permission or file is read-only.</source>
         <translation>格式</translation>
     </message>
     <message>
+        <source>Commands</source>
+        <translation>命令</translation>
+    </message>
+    <message>
         <source>System Language</source>
         <translation>系统语言</translation>
     </message>
@@ -1275,6 +1301,82 @@ No write permission or file is read-only.</source>
     <message>
         <source>Navigate</source>
         <translation>导航</translation>
+    </message>
+    <message>
+        <source>Program</source>
+        <translation>程序</translation>
+    </message>
+    <message>
+        <source>Arguments</source>
+        <translation>参数</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>添加</translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <translation>编辑</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>Move Up</source>
+        <translation>上移</translation>
+    </message>
+    <message>
+        <source>Move Down</source>
+        <translation>下移</translation>
+    </message>
+    <message>
+        <source>Add Command</source>
+        <translation>添加命令</translation>
+    </message>
+    <message>
+        <source>Edit Command</source>
+        <translation>编辑命令</translation>
+    </message>
+    <message>
+        <source>Browse...</source>
+        <translation>浏览...</translation>
+    </message>
+    <message>
+        <source>Choose Program</source>
+        <translation>选择程序</translation>
+    </message>
+    <message>
+        <source>Open Application Bundle</source>
+        <translation>打开应用程序包</translation>
+    </message>
+    <message>
+        <source>Application bundles cannot be run directly. Use /usr/bin/open to launch this app and replace the existing arguments?</source>
+        <translation>应用程序包无法直接运行。是否使用 /usr/bin/open 启动此应用并替换现有参数？</translation>
+    </message>
+    <message>
+        <source>Insert Placeholder</source>
+        <translation>插入占位符</translation>
+    </message>
+    <message>
+        <source>File Path</source>
+        <translation>文件路径</translation>
+    </message>
+    <message>
+        <source>Prompt for confirmation before running</source>
+        <translation>运行前请求确认</translation>
+    </message>
+    <message>
+        <source>Options</source>
+        <translation>选项</translation>
+    </message>
+    <message>
+        <source>Remove Command</source>
+        <translation>移除命令</translation>
+    </message>
+    <message>
+        <source>Remove &quot;%1&quot;?</source>
+        <translation>要移除“%1”吗？</translation>
     </message>
 </context>
 <context>

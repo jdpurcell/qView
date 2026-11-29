@@ -126,6 +126,8 @@ public:
 
     QMenu *buildOpenWithMenu(QWidget *parent = nullptr);
 
+    void addCommandsMenu(QMenu *parent, MainWindow *window);
+
     QMenu *buildSortMenu(QWidget *parent = nullptr);
 
     static void actionTriggered(QAction *triggeredAction);

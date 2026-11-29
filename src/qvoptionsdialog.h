@@ -42,6 +42,12 @@ protected:
     void syncSpinBox(QSpinBox *spinBox, const QString &key, bool defaults = false, bool makeConnection = false);
     void syncDoubleSpinBox(QDoubleSpinBox *doubleSpinBox, const QString &key, bool defaults = false, bool makeConnection = false);
     void syncLineEdit(QLineEdit *lineEdit, const QString &key, bool defaults = false, bool makeConnection = false);
+    void setupCommandsPage();
+    void updateCommandsTable(int selectedRow = -1);
+    void editCommand(int row);
+    void removeCommand();
+    void moveCommand(int offset);
+    QString findShortcutConflict(const QKeySequence &sequence, int exemptAction, int exemptCommand) const;
     void syncShortcuts(bool defaults = false);
     void updateShortcutsTable();
     void syncFormats(bool defaults = false);
@@ -99,6 +105,8 @@ private:
     QHash<QString, QVariant> transientSettings;
 
     QList<QStringList> transientShortcuts;
+    QVariantList transientCommands;
+    QTableWidget *commandsTable;
 
     QSet<QString> transientDisabledFileExtensions;
 

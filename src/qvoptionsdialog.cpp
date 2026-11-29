@@ -2,6 +2,17 @@
 #include "ui_qvoptionsdialog.h"
 #include "qvapplication.h"
 #include "qvshortcutdialog.h"
+#include "customcommand.h"
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QGroupBox>
+#include <QHeaderView>
+#include <QKeyEvent>
+#include <QMenu>
+#include <QMimeData>
+#include <QPlainTextEdit>
+#include <QProcess>
+#include <QRegularExpression>
 #include <QColorDialog>
 #include <QPalette>
 #include <QScreen>
@@ -42,6 +53,7 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) :
 
     QSettings settings;
 
+    setupCommandsPage();
     customizePalette();
     populateCategories(settings.value("optionstab", 1).toInt());
     populateComboBoxes();
@@ -143,6 +155,7 @@ void QVOptionsDialog::saveSettings()
         settings.setValue(key, value);
     }
 
+    settings.setValue(CustomCommand::settingKey, transientCommands);
     settings.setValue("disabledfileextensions", Qv::setToList(transientDisabledFileExtensions).join(';'));
 
     settings.endGroup();
@@ -426,12 +439,15 @@ void QVOptionsDialog::updateShortcutsTable()
 void QVOptionsDialog::shortcutCellDoubleClicked(int row, int column)
 {
     Q_UNUSED(column)
-    auto getTransientShortcutCallback = [this](int index) {
-        return transientShortcuts.value(index);
-    };
-    auto *shortcutDialog = new QVShortcutDialog(row, getTransientShortcutCallback, this);
-    connect(shortcutDialog, &QVShortcutDialog::shortcutsListChanged, this, [this](int index, const QStringList &stringListShortcuts) {
-        transientShortcuts.replace(index, stringListShortcuts);
+    const auto &shortcut = qvApp->getShortcutManager().getShortcutsList().at(row);
+    auto *shortcutDialog = new QVShortcutDialog(
+        transientShortcuts.at(row),
+        &shortcut.defaultShortcuts,
+        [this, row](const QKeySequence &sequence) { return findShortcutConflict(sequence, row, -1); },
+        this
+    );
+    connect(shortcutDialog, &QVShortcutDialog::shortcutsListChanged, this, [this, row](const QStringList &shortcuts) {
+        transientShortcuts.replace(row, shortcuts);
         updateShortcutsTable();
     });
     shortcutDialog->open();
@@ -482,6 +498,8 @@ void QVOptionsDialog::buttonBoxClicked(QAbstractButton *button)
     else if (role == QDialogButtonBox::ResetRole)
     {
         syncSettings(true);
+        transientCommands.clear();
+        updateCommandsTable();
         syncShortcuts(true);
         syncFormats(true);
     }
@@ -517,6 +535,9 @@ void QVOptionsDialog::updateButtonBox()
         anyUnsaved |= transientValue != savedValue;
         anyNonDefault |= transientValue != defaultValue;
     }
+
+    anyUnsaved |= transientCommands != qvApp->getSettingsManager().getSetting(CustomCommand::settingKey).toList();
+    anyNonDefault |= !transientCommands.isEmpty();
 
     // formats
     anyUnsaved |= transientDisabledFileExtensions != qvApp->getDisabledFileExtensions();
@@ -629,6 +650,7 @@ void QVOptionsDialog::populateCategories(int selectedRow)
     addItem(Qv::MaterialIcon::Keyboard, tr("Shortcuts"));
     addItem(Qv::MaterialIcon::Mouse, tr("Mouse"));
     addItem(Qv::MaterialIcon::Extension, tr("Formats"));
+    addItem(Qv::MaterialIcon::Terminal, tr("Commands"));
     ui->categoryList->setCurrentRow(selectedRow);
     ui->categoryList->setFixedWidth(ui->categoryList->sizeHintForColumn(0) + ui->categoryList->frameWidth() + listRightPadding);
 }
@@ -854,4 +876,299 @@ void QVOptionsDialog::populateComboBoxes()
     populateComboBox(ui->horizontalScrollComboBox, mapViewportScrollAction());
     populateComboBox(ui->altVerticalScrollComboBox, mapViewportScrollAction());
     populateComboBox(ui->altHorizontalScrollComboBox, mapViewportScrollAction());
+}
+
+namespace
+{
+class CommandArgumentsEdit : public QPlainTextEdit
+{
+public:
+    using QPlainTextEdit::QPlainTextEdit;
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+        {
+            event->accept();
+            return;
+        }
+        QPlainTextEdit::keyPressEvent(event);
+    }
+
+    void insertFromMimeData(const QMimeData *source) override
+    {
+        if (source->hasText())
+        {
+            QMimeData singleLine;
+            singleLine.setText(source->text().replace(QRegularExpression(QStringLiteral(R"(\R+)")), " "));
+            QPlainTextEdit::insertFromMimeData(&singleLine);
+        }
+    }
+};
+}
+
+void QVOptionsDialog::setupCommandsPage()
+{
+    auto *page = new QWidget(ui->stackedWidget);
+    auto *layout = new QVBoxLayout(page);
+    commandsTable = new QTableWidget(0, 4, page);
+    commandsTable->setHorizontalHeaderLabels({tr("Name"), tr("Program"), tr("Arguments"), tr("Shortcuts")});
+    commandsTable->verticalHeader()->hide();
+    commandsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    commandsTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    commandsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    commandsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    commandsTable->setWordWrap(false);
+    layout->addWidget(commandsTable);
+
+    auto *buttons = new QHBoxLayout;
+    auto *add = new QPushButton(tr("Add"), page);
+    auto *edit = new QPushButton(tr("Edit"), page);
+    auto *remove = new QPushButton(tr("Remove"), page);
+    auto *up = new QPushButton(tr("Move Up"), page);
+    auto *down = new QPushButton(tr("Move Down"), page);
+    for (auto *button : {add, edit, remove, up, down})
+        buttons->addWidget(button);
+    buttons->addStretch();
+    layout->addLayout(buttons);
+
+    const auto updateButtons = [this, edit, remove, up, down] {
+        const int row = commandsTable->currentRow();
+        const bool selected = row >= 0 && !commandsTable->selectedItems().isEmpty();
+        edit->setEnabled(selected);
+        remove->setEnabled(selected);
+        up->setEnabled(selected && row > 0);
+        down->setEnabled(selected && row + 1 < commandsTable->rowCount());
+    };
+
+    connect(commandsTable, &QTableWidget::itemSelectionChanged, this, updateButtons);
+    connect(commandsTable, &QTableWidget::cellDoubleClicked, this, [this](int row, int) { editCommand(row); });
+    connect(add, &QPushButton::clicked, this, [this] { editCommand(-1); });
+    connect(edit, &QPushButton::clicked, this, [this] { editCommand(commandsTable->currentRow()); });
+    connect(remove, &QPushButton::clicked, this, &QVOptionsDialog::removeCommand);
+    connect(up, &QPushButton::clicked, this, [this] { moveCommand(-1); });
+    connect(down, &QPushButton::clicked, this, [this] { moveCommand(1); });
+
+    ui->stackedWidget->addWidget(page);
+    transientCommands = qvApp->getSettingsManager().getSetting(CustomCommand::settingKey).toList();
+    updateCommandsTable();
+    updateButtons();
+}
+
+void QVOptionsDialog::updateCommandsTable(int selectedRow)
+{
+    commandsTable->clearContents();
+    commandsTable->setRowCount(transientCommands.size());
+    for (int row = 0; row < transientCommands.size(); ++row)
+    {
+        const auto command = CustomCommand::fromVariant(transientCommands.at(row));
+        const QStringList fields = {
+            command.name,
+            command.program,
+            command.arguments,
+            ShortcutManager::stringListToReadableString(command.shortcuts)
+        };
+        for (int column = 0; column < fields.size(); ++column)
+        {
+            auto *item = new QTableWidgetItem(fields.at(column));
+            item->setToolTip(fields.at(column));
+            commandsTable->setItem(row, column, item);
+        }
+    }
+    if (selectedRow >= 0)
+        commandsTable->selectRow(selectedRow);
+    updateButtonBox();
+}
+
+void QVOptionsDialog::editCommand(int row)
+{
+    auto command = CustomCommand::fromVariant(transientCommands.value(row));
+    QDialog dialog(this);
+    dialog.setWindowTitle(row < 0 ? tr("Add Command") : tr("Edit Command"));
+    dialog.setWindowFlag(Qt::WindowContextHelpButtonHint, false);
+
+    auto *layout = new QVBoxLayout(&dialog);
+    const auto addGroup = [&dialog, layout](const QString &title, int stretch = 0) {
+        auto *box = new QGroupBox(title, &dialog);
+        auto *groupLayout = new QVBoxLayout(box);
+        layout->addWidget(box, stretch);
+        return groupLayout;
+    };
+
+    auto *name = new QLineEdit(command.name, &dialog);
+    addGroup(tr("Name"))->addWidget(name);
+
+    auto *programRow = new QHBoxLayout;
+    auto *program = new QLineEdit(command.program, &dialog);
+    auto *browse = new QPushButton(tr("Browse..."), &dialog);
+    browse->setAutoDefault(false);
+    programRow->addWidget(program, 1);
+    programRow->addWidget(browse);
+    addGroup(tr("Program"))->addLayout(programRow);
+
+    auto *arguments = new CommandArgumentsEdit(&dialog);
+    arguments->setPlainText(row < 0 ? QString(CustomCommand::filePathPlaceholder) : command.arguments);
+    arguments->setTabChangesFocus(true);
+    arguments->setMinimumHeight(arguments->fontMetrics().lineSpacing() * 5 + 12);
+    auto *argumentsGroup = addGroup(tr("Arguments"), 1);
+    argumentsGroup->addWidget(arguments, 1);
+
+    connect(browse, &QPushButton::clicked, &dialog, [&dialog, program, arguments] {
+        const auto path = QFileDialog::getOpenFileName(&dialog, tr("Choose Program"), program->text());
+        if (path.isEmpty())
+            return;
+
+#ifdef Q_OS_MACOS
+        const auto bundlePath = QDir::cleanPath(path);
+        if (bundlePath.endsWith(".app", Qt::CaseInsensitive) && QFileInfo(bundlePath).isDir())
+        {
+            const QString openProgram = "/usr/bin/open";
+            QString existingArguments = arguments->toPlainText();
+            const auto quotedBundle = QStringLiteral("\"%1\"").arg(QString(bundlePath).replace("\"", "\"\"\""));
+
+            // Replace only the leading quoted -a value used by Browse.
+            static const QRegularExpression appOption(QStringLiteral(R"re(^\s*-a\s+("(?:[^"]|""")*")(?=\s|$))re"));
+            const auto match = appOption.match(existingArguments);
+            if (program->text().trimmed() == openProgram && match.hasMatch())
+            {
+                existingArguments.replace(match.capturedStart(1), match.capturedLength(1), quotedBundle);
+                arguments->setPlainText(existingArguments);
+                return;
+            }
+
+            const auto existingTokens = QProcess::splitCommand(existingArguments);
+            const bool replacesArguments = !existingTokens.isEmpty() &&
+                existingTokens != QStringList{CustomCommand::filePathPlaceholder};
+            if (replacesArguments && QMessageBox::question(
+                &dialog,
+                tr("Open Application Bundle"),
+                tr("Application bundles cannot be run directly. Use /usr/bin/open to launch this app and replace the existing arguments?"),
+                QMessageBox::Yes | QMessageBox::No,
+                QMessageBox::No
+            ) != QMessageBox::Yes)
+                return;
+
+            QString openArguments = QStringLiteral("-a %1").arg(quotedBundle);
+            if (existingArguments.contains(CustomCommand::filePathPlaceholder))
+            {
+                openArguments += ' ';
+                openArguments += CustomCommand::filePathPlaceholder;
+            }
+
+            program->setText(openProgram);
+            arguments->setPlainText(openArguments);
+            return;
+        }
+#else
+        Q_UNUSED(arguments)
+#endif
+
+        program->setText(QDir::toNativeSeparators(path));
+    });
+
+    auto *insertPlaceholder = new QPushButton(tr("Insert Placeholder"), &dialog);
+    insertPlaceholder->setAutoDefault(false);
+    auto *placeholders = new QMenu(insertPlaceholder);
+    insertPlaceholder->setMenu(placeholders);
+    argumentsGroup->addWidget(insertPlaceholder, 0, Qt::AlignRight);
+    connect(placeholders->addAction(tr("File Path")), &QAction::triggered, &dialog, [arguments] {
+        arguments->insertPlainText(CustomCommand::filePathPlaceholder);
+        arguments->setFocus();
+    });
+
+    auto *shortcutRow = new QHBoxLayout;
+    auto *shortcuts = new QLineEdit(ShortcutManager::stringListToReadableString(command.shortcuts), &dialog);
+    shortcuts->setReadOnly(true);
+    auto *editShortcuts = new QPushButton(tr("Edit"), &dialog);
+    editShortcuts->setAutoDefault(false);
+    shortcutRow->addWidget(shortcuts, 1);
+    shortcutRow->addWidget(editShortcuts);
+    addGroup(tr("Shortcuts"))->addLayout(shortcutRow);
+    connect(editShortcuts, &QPushButton::clicked, &dialog, [this, &dialog, &command, shortcuts, row] {
+        auto *editor = new QVShortcutDialog(
+            command.shortcuts,
+            nullptr,
+            [this, row](const QKeySequence &sequence) { return findShortcutConflict(sequence, -1, row); },
+            &dialog
+        );
+        connect(editor, &QVShortcutDialog::shortcutsListChanged, &dialog, [&command, shortcuts](const QStringList &values) {
+            command.shortcuts = values;
+            shortcuts->setText(ShortcutManager::stringListToReadableString(values));
+        });
+        editor->open();
+    });
+
+    auto *confirm = new QCheckBox(tr("Prompt for confirmation before running"), &dialog);
+    confirm->setChecked(command.confirm);
+    addGroup(tr("Options"))->addWidget(confirm);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    const auto validate = [name, program, buttons] {
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(!name->text().trimmed().isEmpty() && !program->text().trimmed().isEmpty());
+    };
+    connect(name, &QLineEdit::textChanged, &dialog, validate);
+    connect(program, &QLineEdit::textChanged, &dialog, validate);
+    validate();
+    dialog.resize(550, dialog.minimumSizeHint().height());
+
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    command.name = name->text().trimmed();
+    command.program = program->text().trimmed();
+    command.arguments = arguments->toPlainText();
+    command.confirm = confirm->isChecked();
+    if (row < 0)
+    {
+        row = transientCommands.size();
+        transientCommands.append(command.toVariant());
+    }
+    else
+        transientCommands.replace(row, command.toVariant());
+    updateCommandsTable(row);
+}
+
+void QVOptionsDialog::removeCommand()
+{
+    const int row = commandsTable->currentRow();
+    const auto command = CustomCommand::fromVariant(transientCommands.at(row));
+    if (QMessageBox::question(
+        this,
+        tr("Remove Command"),
+        tr("Remove \"%1\"?").arg(command.name),
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No
+    ) != QMessageBox::Yes)
+        return;
+
+    transientCommands.removeAt(row);
+    updateCommandsTable(qMin(row, static_cast<int>(transientCommands.size()) - 1));
+}
+
+void QVOptionsDialog::moveCommand(int offset)
+{
+    const int row = commandsTable->currentRow();
+    transientCommands.move(row, row + offset);
+    updateCommandsTable(row + offset);
+}
+
+QString QVOptionsDialog::findShortcutConflict(const QKeySequence &sequence, int exemptAction, int exemptCommand) const
+{
+    const auto &actions = qvApp->getShortcutManager().getShortcutsList();
+    for (int i = 0; i < transientShortcuts.size(); ++i)
+    {
+        if (i != exemptAction && ShortcutManager::stringListToKeySequenceList(transientShortcuts.at(i)).contains(sequence))
+            return actions.at(i).readableName;
+    }
+    for (int i = 0; i < transientCommands.size(); ++i)
+    {
+        const auto command = CustomCommand::fromVariant(transientCommands.at(i));
+        if (i != exemptCommand && ShortcutManager::stringListToKeySequenceList(command.shortcuts).contains(sequence))
+            return command.name;
+    }
+    return {};
 }

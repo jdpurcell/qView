@@ -52,6 +52,7 @@ HEADERS += \
     $$PWD/qvshortcutdialog.h \
     $$PWD/qvwindows11style.h \
     $$PWD/actionmanager.h \
+    $$PWD/customcommand.h \
     $$PWD/axislocker.h \
     $$PWD/logicalpixelfitter.h \
     $$PWD/scrollhelper.h \

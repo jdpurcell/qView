@@ -40,6 +40,10 @@
         <translation>Vide</translation>
     </message>
     <message>
+        <source>Commands</source>
+        <translation>Commandes</translation>
+    </message>
+    <message>
         <source>Open With</source>
         <translation>Ouvrir avec</translation>
     </message>
@@ -396,6 +400,24 @@
     <message>
         <source>URL of a supported image file:</source>
         <translation>URL d&apos;un fichier image pris en charge :</translation>
+    </message>
+    <message>
+        <source>Run Command</source>
+        <translation>Exécuter la commande</translation>
+    </message>
+    <message>
+        <source>Run &quot;%1&quot; on &quot;%2&quot;?</source>
+        <translation>Exécuter « %1 » sur « %2 » ?</translation>
+    </message>
+    <message>
+        <source>Could Not Run Command</source>
+        <translation>Impossible d&apos;exécuter la commande</translation>
+    </message>
+    <message>
+        <source>Could not start &quot;%1&quot;.
+%2</source>
+        <translation>Impossible de lancer « %1 ».
+%2</translation>
     </message>
     <message>
         <source>Can&apos;t delete %1:
@@ -1106,6 +1128,10 @@ Pas d&apos;autorisation d&apos;écriture ou le fichier est en lecture seule.</tr
         <translation>Formats</translation>
     </message>
     <message>
+        <source>Commands</source>
+        <translation>Commandes</translation>
+    </message>
+    <message>
         <source>System Language</source>
         <translation>Langue du système</translation>
     </message>
@@ -1276,6 +1302,82 @@ Pas d&apos;autorisation d&apos;écriture ou le fichier est en lecture seule.</tr
     <message>
         <source>Navigate</source>
         <translation>Naviguer</translation>
+    </message>
+    <message>
+        <source>Program</source>
+        <translation>Programme</translation>
+    </message>
+    <message>
+        <source>Arguments</source>
+        <translation>Arguments</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>Ajouter</translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <translation>Modifier</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Supprimer</translation>
+    </message>
+    <message>
+        <source>Move Up</source>
+        <translation>Monter</translation>
+    </message>
+    <message>
+        <source>Move Down</source>
+        <translation>Descendre</translation>
+    </message>
+    <message>
+        <source>Add Command</source>
+        <translation>Ajouter une commande</translation>
+    </message>
+    <message>
+        <source>Edit Command</source>
+        <translation>Modifier la commande</translation>
+    </message>
+    <message>
+        <source>Browse...</source>
+        <translation>Parcourir...</translation>
+    </message>
+    <message>
+        <source>Choose Program</source>
+        <translation>Choisir un programme</translation>
+    </message>
+    <message>
+        <source>Open Application Bundle</source>
+        <translation>Ouvrir un paquet d&apos;application</translation>
+    </message>
+    <message>
+        <source>Application bundles cannot be run directly. Use /usr/bin/open to launch this app and replace the existing arguments?</source>
+        <translation>Les paquets d&apos;applications ne peuvent pas être exécutés directement. Voulez-vous utiliser /usr/bin/open pour lancer cette application et remplacer les arguments existants ?</translation>
+    </message>
+    <message>
+        <source>Insert Placeholder</source>
+        <translation>Insérer un paramètre substituable</translation>
+    </message>
+    <message>
+        <source>File Path</source>
+        <translation>Chemin du fichier</translation>
+    </message>
+    <message>
+        <source>Prompt for confirmation before running</source>
+        <translation>Demander une confirmation avant l&apos;exécution</translation>
+    </message>
+    <message>
+        <source>Options</source>
+        <translation>Options</translation>
+    </message>
+    <message>
+        <source>Remove Command</source>
+        <translation>Supprimer la commande</translation>
+    </message>
+    <message>
+        <source>Remove &quot;%1&quot;?</source>
+        <translation>Supprimer « %1 » ?</translation>
     </message>
 </context>
 <context>

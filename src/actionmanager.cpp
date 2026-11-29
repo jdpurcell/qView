@@ -3,6 +3,7 @@
 #include "qvcocoafunctions.h"
 #include "openwith.h"
 #include "qvmenu.h"
+#include "customcommand.h"
 
 #include <QSettings>
 #include <QActionGroup>
@@ -155,7 +156,7 @@ void ActionManager::untrackClonedActions(const QList<QAction*> &actions)
         }
         else
         {
-            QString key = action->data().toStringList().first();
+            QString key = action->data().toStringList().value(0);
             actionCloneLibrary.remove(key, action);
         }
     }
@@ -212,6 +213,7 @@ QMenuBar *ActionManager::buildMenuBar(QWidget *parent)
         openWithMenu->menuAction()->setVisible(false);
     addCloneOfAction(fileMenu, "openwithplaceholder");
 #endif
+    addCommandsMenu(fileMenu, qobject_cast<MainWindow *>(parent));
     addCloneOfAction(fileMenu, "opencontainingfolder");
     addCloneOfAction(fileMenu, "showfileinfo");
     fileMenu->addSeparator();
@@ -524,6 +526,91 @@ void ActionManager::updateRecentsMenu()
     emit recentsMenuUpdated();
 }
 
+void ActionManager::addCommandsMenu(QMenu *parent, MainWindow *window)
+{
+    const bool isContextMenu = parent->property("isContextMenu").toBool();
+    const bool showIcon = isContextMenu ? qvApp->getShowContextMenuIcons() : qvApp->getShowMainMenuIcons();
+    auto *menu = new QVMenu(tr("Commands"), parent);
+    parent->addMenu(menu);
+    const auto icon = qvApp->iconFromFont(Qv::MaterialIcon::Terminal);
+    if (showIcon)
+        menu->setIcon(icon);
+#ifdef Q_OS_MACOS
+    // Workaround for QTBUG-149291
+    auto *placeholder = parent->addAction(menu->title());
+    if (showIcon)
+        placeholder->setIcon(icon);
+    placeholder->setEnabled(false);
+#endif
+
+    const auto updateAvailability = [
+#ifdef Q_OS_MACOS
+        placeholder,
+#endif
+        menu
+    ](bool hasCommands, bool canRun) {
+        menu->setEnabled(canRun);
+        for (auto *action : menu->actions())
+            action->setEnabled(canRun);
+#ifdef Q_OS_MACOS
+        menu->menuAction()->setVisible(hasCommands && canRun);
+        placeholder->setVisible(hasCommands && !canRun);
+#else
+        menu->menuAction()->setVisible(hasCommands);
+#endif
+    };
+
+    auto rebuild = [menu, window, isContextMenu, updateAvailability, previousCommands = QVariantList{}](bool initial) mutable {
+        const auto commands = qvApp->getSettingsManager().getSetting(CustomCommand::settingKey).toList();
+        if (!initial && previousCommands == commands)
+            return;
+        previousCommands = commands;
+        if (window)
+        {
+            menu->clear();
+
+            for (int i = 0; i < commands.size(); ++i)
+            {
+                const auto command = CustomCommand::fromVariant(commands.at(i));
+                auto *action = menu->addAction(QString(command.name).replace('&', "&&"));
+                action->setMenuRole(QAction::NoRole);
+                action->setData(QStringList{"customcommand", QString::number(i)});
+                action->setAutoRepeat(false);
+                if (isContextMenu)
+                    continue;
+
+                auto shortcuts = ShortcutManager::stringListToKeySequenceList(command.shortcuts);
+                shortcuts.removeAll(QKeySequence());
+                if (shortcuts.isEmpty())
+                    continue;
+
+                action->setShortcutContext(Qt::WidgetShortcut);
+                action->setShortcuts(shortcuts);
+
+                // Keep shortcuts available when the menu bar is hidden.
+                auto *windowAction = new QAction(action);
+                windowAction->setShortcuts(shortcuts);
+                windowAction->setAutoRepeat(false);
+                window->addAction(windowAction);
+                connect(action, &QAction::enabledChanged, windowAction, &QAction::setEnabled);
+                connect(windowAction, &QAction::triggered, window, [action, window] {
+                    actionTriggered(action, window);
+                });
+            }
+        }
+        updateAvailability(!commands.isEmpty(), window && window->canRunCustomCommand());
+    };
+
+    rebuild(true);
+    connect(&qvApp->getSettingsManager(), &SettingsManager::settingsUpdated, menu, [rebuild]() mutable { rebuild(false); });
+    if (window)
+    {
+        connect(window, &MainWindow::customCommandAvailabilityChanged, menu, [menu, updateAvailability](bool canRun) {
+            updateAvailability(!menu->actions().isEmpty(), canRun);
+        });
+    }
+}
+
 QMenu *ActionManager::buildOpenWithMenu(QWidget *parent)
 {
     const bool isContextMenu = parent->property("isContextMenu").toBool();
@@ -681,6 +768,10 @@ void ActionManager::actionTriggered(QAction *triggeredAction, MainWindow *releva
     } else if (key.startsWith("recent")) {
         QChar finalChar = key.at(key.length()-1);
         relevantWindow->openRecent(finalChar.digitValue());
+    } else if (key == "customcommand") {
+        const auto commands = qvApp->getSettingsManager().getSetting(CustomCommand::settingKey).toList();
+        const int index = triggeredAction->data().toStringList().at(1).toInt();
+        relevantWindow->runCustomCommand(CustomCommand::fromVariant(commands.value(index)));
     } else if (key == "openwithother") {
         OpenWith::showOpenWithDialog(relevantWindow);
     } else if (key.startsWith("openwith")) {
@@ -1027,8 +1118,7 @@ void ActionManager::initializeActionLibrary()
     actionLibrary.insert("openwithother", openWithOtherAction);
 
 #ifdef Q_OS_MACOS
-    // Qt's QCocoaMenu doesn't support disabling submenus (probably a bug) so we'll just use
-    // a disabled menu item as a placeholder and swap it out with the real submenu later
+    // Workaround for QTBUG-149291
     auto *openWithPlaceholderAction = new QAction(qvApp->iconFromFont(Qv::MaterialIcon::Launch), tr("Open With"));
     openWithPlaceholderAction->setEnabled(false);
     actionLibrary.insert("openwithplaceholder", openWithPlaceholderAction);

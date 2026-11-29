@@ -196,6 +196,7 @@ namespace Qv
         Start = 0xE089,
         SwapHoriz = 0xE8D4,
         SwapVert = 0xE0C3, // Should be 0xE8D5 but renders wrong on Windows; using identical looking one instead
+        Terminal = 0xEB8E,
         Tune = 0xE429,
         VerticalAlignTop = 0xE25A,
         Visibility = 0xE8F4,

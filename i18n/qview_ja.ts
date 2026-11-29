@@ -40,6 +40,10 @@
         <translation>空</translation>
     </message>
     <message>
+        <source>Commands</source>
+        <translation>コマンド</translation>
+    </message>
+    <message>
         <source>Open With</source>
         <translation>別のアプリで開く</translation>
     </message>
@@ -396,6 +400,24 @@
     <message>
         <source>URL of a supported image file:</source>
         <translation>対応する画像ファイルのURL:</translation>
+    </message>
+    <message>
+        <source>Run Command</source>
+        <translation>コマンドを実行</translation>
+    </message>
+    <message>
+        <source>Run &quot;%1&quot; on &quot;%2&quot;?</source>
+        <translation>「%2」に対して「%1」を実行しますか？</translation>
+    </message>
+    <message>
+        <source>Could Not Run Command</source>
+        <translation>コマンドを実行できませんでした</translation>
+    </message>
+    <message>
+        <source>Could not start &quot;%1&quot;.
+%2</source>
+        <translation>「%1」を起動できませんでした。
+%2</translation>
     </message>
     <message>
         <source>Can&apos;t delete %1:
@@ -1106,6 +1128,10 @@ No write permission or file is read-only.</source>
         <translation>フォーマット</translation>
     </message>
     <message>
+        <source>Commands</source>
+        <translation>コマンド</translation>
+    </message>
+    <message>
         <source>System Language</source>
         <translation>システム言語</translation>
     </message>
@@ -1276,6 +1302,82 @@ No write permission or file is read-only.</source>
     <message>
         <source>Navigate</source>
         <translation>ナビゲート</translation>
+    </message>
+    <message>
+        <source>Program</source>
+        <translation>プログラム</translation>
+    </message>
+    <message>
+        <source>Arguments</source>
+        <translation>引数</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>追加</translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <translation>編集</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>削除</translation>
+    </message>
+    <message>
+        <source>Move Up</source>
+        <translation>上へ移動</translation>
+    </message>
+    <message>
+        <source>Move Down</source>
+        <translation>下へ移動</translation>
+    </message>
+    <message>
+        <source>Add Command</source>
+        <translation>コマンドを追加</translation>
+    </message>
+    <message>
+        <source>Edit Command</source>
+        <translation>コマンドを編集</translation>
+    </message>
+    <message>
+        <source>Browse...</source>
+        <translation>参照...</translation>
+    </message>
+    <message>
+        <source>Choose Program</source>
+        <translation>プログラムを選択</translation>
+    </message>
+    <message>
+        <source>Open Application Bundle</source>
+        <translation>アプリケーションバンドルを開く</translation>
+    </message>
+    <message>
+        <source>Application bundles cannot be run directly. Use /usr/bin/open to launch this app and replace the existing arguments?</source>
+        <translation>アプリケーションバンドルを直接実行することはできません。/usr/bin/open を使ってこのアプリを起動し、既存の引数を置き換えますか？</translation>
+    </message>
+    <message>
+        <source>Insert Placeholder</source>
+        <translation>プレースホルダーを挿入</translation>
+    </message>
+    <message>
+        <source>File Path</source>
+        <translation>ファイルパス</translation>
+    </message>
+    <message>
+        <source>Prompt for confirmation before running</source>
+        <translation>実行前に確認する</translation>
+    </message>
+    <message>
+        <source>Options</source>
+        <translation>オプション</translation>
+    </message>
+    <message>
+        <source>Remove Command</source>
+        <translation>コマンドを削除</translation>
+    </message>
+    <message>
+        <source>Remove &quot;%1&quot;?</source>
+        <translation>「%1」を削除しますか？</translation>
     </message>
 </context>
 <context>

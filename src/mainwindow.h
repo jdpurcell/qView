@@ -16,6 +16,8 @@ namespace Ui {
 class MainWindow;
 }
 
+struct CustomCommand;
+
 class QLabel;
 class QGraphicsOpacityEffect;
 class QPropertyAnimation;
@@ -77,6 +79,9 @@ public:
     void reloadFile();
 
     void openContainingFolder();
+
+    bool canRunCustomCommand() const;
+    void runCustomCommand(const CustomCommand &command);
 
     void openWith(const OpenWith::OpenWithItem &exec);
 
@@ -192,6 +197,9 @@ public slots:
     void syncSortParameters();
 
     void disableActions();
+
+signals:
+    void customCommandAvailabilityChanged(bool available);
 
 protected:
     bool event(QEvent *event) override;

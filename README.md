@@ -26,6 +26,7 @@
 * Option to hide mouse cursor in fullscreen mode.
 * Option for checkerboard background.
 * Option to show/hide menu icons on all OSes, with separate options for main menus, context menus, and submenus (i.e. "Open Recent" and "Open With").
+* [Custom commands](docs/CustomCommands.md) for running external programs and scripts on the open image.
 ## Screenshot
 ![screenshot](docs/screenshot.png)
 ## Supported platforms
