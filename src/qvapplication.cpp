@@ -13,6 +13,10 @@
 #include <QFontDatabase>
 #include <QStyleHints>
 
+#ifdef Q_OS_LINUX
+#include <QDBusConnection>
+#endif
+
 #ifdef Q_OS_WIN
 #include <QWinEventNotifier>
 #include <qt_windows.h>
@@ -107,6 +111,18 @@ QVApplication::QVApplication(int &argc, char **argv) : QApplication(argc, argv)
     settingsReloadNotificationToken = QVCocoaFunctions::registerSettingsReloadNotification();
 #endif
 
+#ifdef Q_OS_LINUX
+    // Listen for broadcasts so multiple instances can share the same session bus.
+    QDBusConnection::sessionBus().connect(
+        QString(),
+        "/com/interversehq/qView",
+        "com.interversehq.qView",
+        "ReloadSettings",
+        this,
+        SLOT(reloadSettingsFromDBus())
+    );
+#endif
+
     hideIncompatibleActions();
 }
 
@@ -126,6 +142,15 @@ QVApplication::~QVApplication()
     dockMenu->deleteLater();
     menuBar->deleteLater();
 }
+
+#ifdef Q_OS_LINUX
+void QVApplication::reloadSettingsFromDBus()
+{
+    // Inactive processes pick up external changes when activated instead.
+    if (!getIsApplicationQuitting() && applicationState() == Qt::ApplicationActive)
+        settingsManager.loadSettings();
+}
+#endif
 
 bool QVApplication::event(QEvent *event)
 {

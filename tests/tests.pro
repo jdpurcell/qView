@@ -1,4 +1,4 @@
-QT += core testlib gui network widgets
+QT += testlib
 
 macx:LIBS += -framework Cocoa
 

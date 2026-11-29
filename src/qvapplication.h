@@ -145,6 +145,11 @@ protected slots:
 
     void onAboutToQuit();
 
+#ifdef Q_OS_LINUX
+private slots:
+    void reloadSettingsFromDBus();
+#endif
+
 private:
 #ifdef Q_OS_WIN
     QWinEventNotifier *settingsReloadNotifier {nullptr};

@@ -1,3 +1,7 @@
+# Qt SVG supplies the SVG image-format plugin used by QImageReader.
+QT += core gui network widgets svg
+linux:QT += dbus
+
 SOURCES += \
     $$PWD/main.cpp \
     $$PWD/mainwindow.cpp \

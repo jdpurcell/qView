@@ -1,8 +1,6 @@
 TARGET = qView
 VERSION = 8.0
 
-QT += core gui network widgets svg
-
 TEMPLATE = app
 
 QMAKE_PROJECT_DEPTH = 0
