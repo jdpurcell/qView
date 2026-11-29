@@ -1337,12 +1337,16 @@ void MainWindow::copy()
     QApplication::clipboard()->setMimeData(mimeData);
 }
 
-void MainWindow::paste()
+void MainWindow::paste(MainWindow *window)
 {
     const auto *clipboard = QApplication::clipboard();
     const QMimeData *mimeData = clipboard->mimeData();
     if (mimeData == nullptr)
         return;
+
+    const auto targetWindow = [window] {
+        return window ? window : qvApp->getMainWindow(false);
+    };
 
     if (mimeData->hasText())
     {
@@ -1350,14 +1354,14 @@ void MainWindow::paste()
 
         if (url.isValid() && (url.scheme() == "http" || url.scheme() == "https"))
         {
-            openUrl(url);
+            targetWindow()->openUrl(url);
             return;
         }
     }
 
     if (mimeData->hasUrls())
     {
-        graphicsView->loadMimeData(mimeData);
+        targetWindow()->graphicsView->loadMimeData(mimeData);
         return;
     }
 
@@ -1366,8 +1370,9 @@ void MainWindow::paste()
         return;
 
     auto tempFile = std::make_unique<QTemporaryFile>(temporaryImageFileTemplate());
-    const auto showFileError = [this](const QString &error) {
-        QMessageBox::critical(this, tr("Error"), tr("Error saving temporary file: %1").arg(error));
+    const auto showFileError = [window](const QString &error) {
+        auto *dialogParent = window ? window : QApplication::activeWindow();
+        QMessageBox::critical(dialogParent, tr("Error"), tr("Error saving temporary file: %1").arg(error));
     };
     if (!tempFile->open())
     {
@@ -1398,7 +1403,7 @@ void MainWindow::paste()
 
     tempFile->setParent(qvApp);
     tempFile.release();
-    openFile(path);
+    targetWindow()->openFile(path);
 }
 
 void MainWindow::rename()

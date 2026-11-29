@@ -90,7 +90,7 @@ public:
 
     void copy();
 
-    void paste();
+    static void paste(MainWindow *window);
 
     void rename();
 

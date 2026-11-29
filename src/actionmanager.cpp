@@ -205,8 +205,11 @@ QMenuBar *ActionManager::buildMenuBar(QWidget *parent)
     QVCocoaFunctions::setAlternate(fileMenu, fileMenu->actions().length()-1);
 #endif
     fileMenu->addSeparator();
-    fileMenu->addMenu(buildOpenWithMenu(fileMenu));
+    auto *openWithMenu = buildOpenWithMenu(fileMenu);
+    fileMenu->addMenu(openWithMenu);
 #ifdef Q_OS_MACOS
+    if (!parent)
+        openWithMenu->menuAction()->setVisible(false);
     addCloneOfAction(fileMenu, "openwithplaceholder");
 #endif
     addCloneOfAction(fileMenu, "opencontainingfolder");
@@ -615,7 +618,7 @@ void ActionManager::actionTriggered(QAction *triggeredAction)
     auto key = triggeredAction->data().toStringList().first();
 
     // For some actions, do not look for a relevant window
-    QStringList windowlessActions = {"newwindow", "quit", "clearrecents", "open"};
+    QStringList windowlessActions = {"newwindow", "quit", "clearrecents", "open", "paste"};
 #ifdef Q_OS_MACOS
     windowlessActions << "about" << "welcome" << "options";
 #endif
@@ -649,6 +652,8 @@ void ActionManager::actionTriggered(QAction *triggeredAction, MainWindow *releva
         qvApp->newWindow();
     } else if (key == "open") {
         qvApp->pickFile(relevantWindow);
+    } else if (key == "paste") {
+        MainWindow::paste(relevantWindow);
     } else if (key == "open") {
         qvApp->pickFile(relevantWindow);
     } else if (key == "closeallwindows") {
@@ -697,8 +702,6 @@ void ActionManager::actionTriggered(QAction *triggeredAction, MainWindow *releva
         relevantWindow->undoDelete();
     } else if (key == "copy") {
         relevantWindow->copy();
-    } else if (key == "paste") {
-        relevantWindow->paste();
     } else if (key == "rename") {
         relevantWindow->rename();
     } else if (key == "zoomin") {
@@ -844,6 +847,11 @@ void ActionManager::initializeActionLibrary()
     actionLibrary.insert("copy", copyAction);
 
     auto *pasteAction = new QAction(qvApp->iconFromFont(Qv::MaterialIcon::ContentPaste), tr("&Paste"));
+#ifdef Q_OS_MACOS
+    // Don't let Qt infer a role, otherwise this action will be disabled when no windows
+    // open despite us being able to accept pasted files/URLs and open a new window
+    pasteAction->setMenuRole(QAction::NoRole);
+#endif
     actionLibrary.insert("paste", pasteAction);
 
     auto *renameAction = new QAction(qvApp->iconFromFont(Qv::MaterialIcon::DriveFileRenameOutline), tr("R&ename..."));
