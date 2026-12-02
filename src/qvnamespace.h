@@ -2,6 +2,7 @@
 #define QVNAMESPACE_H
 
 #include <QColor>
+#include <QObject>
 #include <QSet>
 #include <QString>
 #include <QWidget>
@@ -9,6 +10,8 @@
 
 namespace Qv
 {
+Q_NAMESPACE
+
 // Data constants
 
 inline constexpr int SessionStateVersion = 1;
@@ -23,6 +26,7 @@ enum class AfterDelete
     DoNothing = 1,
     MoveForward = 2
 };
+Q_ENUM_NS(AfterDelete)
 
 enum class AfterMatchingSize
 {
@@ -30,6 +34,7 @@ enum class AfterMatchingSize
     CenterOnPrevious = 1,
     CenterOnScreen = 2
 };
+Q_ENUM_NS(AfterMatchingSize)
 
 enum class CalculatedZoomMode
 {
@@ -37,12 +42,14 @@ enum class CalculatedZoomMode
     FillWindow = 1,
     OriginalSize = 2
 };
+Q_ENUM_NS(CalculatedZoomMode)
 
 enum class ClickOrDrag
 {
     Click = 0,
     Drag = 1
 };
+Q_ENUM_NS(ClickOrDrag)
 
 enum class ColorSpaceConversion
 {
@@ -51,6 +58,7 @@ enum class ColorSpaceConversion
     SRgb = 2,
     DisplayP3 = 3
 };
+Q_ENUM_NS(ColorSpaceConversion)
 
 enum class PreloadMode
 {
@@ -58,6 +66,7 @@ enum class PreloadMode
     Adjacent = 1,
     Extended = 2
 };
+Q_ENUM_NS(PreloadMode)
 
 enum class SlideshowDirection
 {
@@ -65,6 +74,7 @@ enum class SlideshowDirection
     Backward = 1,
     Random = 2
 };
+Q_ENUM_NS(SlideshowDirection)
 
 enum class SmoothScalingMode
 {
@@ -72,6 +82,7 @@ enum class SmoothScalingMode
     Bilinear = 1,
     Expensive = 2
 };
+Q_ENUM_NS(SmoothScalingMode)
 
 enum class SortMode
 {
@@ -82,6 +93,7 @@ enum class SortMode
     Type = 4,
     Random = 5
 };
+Q_ENUM_NS(SortMode)
 
 enum class TitleBarText
 {
@@ -91,6 +103,7 @@ enum class TitleBarText
     Verbose = 3,
     Custom = 4
 };
+Q_ENUM_NS(TitleBarText)
 
 enum class ViewportClickAction
 {
@@ -102,6 +115,7 @@ enum class ViewportClickAction
     ToggleTitlebarHidden = 5,
     CenterImage = 6
 };
+Q_ENUM_NS(ViewportClickAction)
 
 enum class ViewportDragAction
 {
@@ -109,6 +123,7 @@ enum class ViewportDragAction
     Pan = 1,
     MoveWindow = 2
 };
+Q_ENUM_NS(ViewportDragAction)
 
 enum class ViewportScrollAction
 {
@@ -117,6 +132,7 @@ enum class ViewportScrollAction
     Navigate = 2,
     Pan = 3
 };
+Q_ENUM_NS(ViewportScrollAction)
 
 enum class WindowResizeMode
 {
@@ -124,6 +140,7 @@ enum class WindowResizeMode
     WhenLaunching = 1,
     WhenOpeningImages = 2
 };
+Q_ENUM_NS(WindowResizeMode)
 
 // Other enums
 

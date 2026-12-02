@@ -7,9 +7,7 @@
 #include <QFileInfo>
 #include <QGroupBox>
 #include <QHeaderView>
-#include <QKeyEvent>
 #include <QMenu>
-#include <QMimeData>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QRegularExpression>
@@ -355,7 +353,14 @@ void QVOptionsDialog::syncComboBox(QComboBox *comboBox, const QString &key, bool
 
 void QVOptionsDialog::syncSpinBox(QSpinBox *spinBox, const QString &key, bool defaults, bool makeConnection)
 {
-    auto val = qvApp->getSettingsManager().getInteger(key, defaults);
+    const auto &settings = qvApp->getSettingsManager();
+    if (makeConnection)
+    {
+        if (const auto range = settings.getSettings().value(key).numericRange)
+            spinBox->setRange(static_cast<int>(range->first), static_cast<int>(range->second));
+    }
+
+    const auto val = settings.getInteger(key, defaults);
     spinBox->setValue(val);
     transientSettings.insert(key, val);
 
@@ -369,7 +374,14 @@ void QVOptionsDialog::syncSpinBox(QSpinBox *spinBox, const QString &key, bool de
 
 void QVOptionsDialog::syncDoubleSpinBox(QDoubleSpinBox *doubleSpinBox, const QString &key, bool defaults, bool makeConnection)
 {
-    auto val = qvApp->getSettingsManager().getDouble(key, defaults);
+    const auto &settings = qvApp->getSettingsManager();
+    if (makeConnection)
+    {
+        if (const auto range = settings.getSettings().value(key).numericRange)
+            doubleSpinBox->setRange(range->first, range->second);
+    }
+
+    const auto val = settings.getDouble(key, defaults);
     doubleSpinBox->setValue(val);
     transientSettings.insert(key, val);
 
@@ -878,36 +890,6 @@ void QVOptionsDialog::populateComboBoxes()
     populateComboBox(ui->altHorizontalScrollComboBox, mapViewportScrollAction());
 }
 
-namespace
-{
-class CommandArgumentsEdit : public QPlainTextEdit
-{
-public:
-    using QPlainTextEdit::QPlainTextEdit;
-
-protected:
-    void keyPressEvent(QKeyEvent *event) override
-    {
-        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
-        {
-            event->accept();
-            return;
-        }
-        QPlainTextEdit::keyPressEvent(event);
-    }
-
-    void insertFromMimeData(const QMimeData *source) override
-    {
-        if (source->hasText())
-        {
-            QMimeData singleLine;
-            singleLine.setText(source->text().replace(QRegularExpression(QStringLiteral(R"(\R+)")), " "));
-            QPlainTextEdit::insertFromMimeData(&singleLine);
-        }
-    }
-};
-}
-
 void QVOptionsDialog::setupCommandsPage()
 {
     auto *page = new QWidget(ui->stackedWidget);
@@ -1007,33 +989,60 @@ void QVOptionsDialog::editCommand(int row)
     programRow->addWidget(browse);
     addGroup(tr("Program"))->addLayout(programRow);
 
-    auto *arguments = new CommandArgumentsEdit(&dialog);
+    auto *arguments = new QPlainTextEdit(&dialog);
     arguments->setPlainText(row < 0 ? QString(CustomCommand::filePathPlaceholder) : command.arguments);
     arguments->setTabChangesFocus(true);
     arguments->setMinimumHeight(arguments->fontMetrics().lineSpacing() * 5 + 12);
     auto *argumentsGroup = addGroup(tr("Arguments"), 1);
+    auto *argumentsBox = qobject_cast<QGroupBox *>(argumentsGroup->parentWidget());
     argumentsGroup->addWidget(arguments, 1);
 
     connect(browse, &QPushButton::clicked, &dialog, [&dialog, program, arguments] {
-        const auto path = QFileDialog::getOpenFileName(&dialog, tr("Choose Program"), program->text());
+        const auto currentProgram = program->text().trimmed();
+        const auto existingArguments = arguments->toPlainText();
+        const bool isScriptFile = currentProgram == CustomCommand::scriptFileProgram;
+        const auto initialPath =
+            isScriptFile ? existingArguments :
+            currentProgram == CustomCommand::scriptTextProgram ? QString() :
+            currentProgram;
+        const auto path = QFileDialog::getOpenFileName(&dialog, tr("Choose Program or Script"), initialPath);
         if (path.isEmpty())
             return;
+
+        if (QFileInfo(path).suffix().compare(CustomCommand::scriptFileSuffix, Qt::CaseInsensitive) == 0)
+        {
+            const auto currentArguments = existingArguments.trimmed();
+            const bool replacesArguments = !isScriptFile && !currentArguments.isEmpty() &&
+                currentArguments != CustomCommand::filePathPlaceholder;
+            if (replacesArguments && QMessageBox::question(
+                &dialog,
+                tr("Use Script File"),
+                tr("Use the selected script file and replace the current command arguments?"),
+                QMessageBox::Yes | QMessageBox::No,
+                QMessageBox::No
+            ) != QMessageBox::Yes)
+                return;
+
+            program->setText(CustomCommand::scriptFileProgram);
+            arguments->setPlainText(QDir::toNativeSeparators(path));
+            return;
+        }
 
 #ifdef Q_OS_MACOS
         const auto bundlePath = QDir::cleanPath(path);
         if (bundlePath.endsWith(".app", Qt::CaseInsensitive) && QFileInfo(bundlePath).isDir())
         {
             const QString openProgram = "/usr/bin/open";
-            QString existingArguments = arguments->toPlainText();
+            auto bundleArguments = existingArguments;
             const auto quotedBundle = QStringLiteral("\"%1\"").arg(QString(bundlePath).replace("\"", "\"\"\""));
 
             // Replace only the leading quoted -a value used by Browse.
             static const QRegularExpression appOption(QStringLiteral(R"re(^\s*-a\s+("(?:[^"]|""")*")(?=\s|$))re"));
-            const auto match = appOption.match(existingArguments);
+            const auto match = appOption.match(bundleArguments);
             if (program->text().trimmed() == openProgram && match.hasMatch())
             {
-                existingArguments.replace(match.capturedStart(1), match.capturedLength(1), quotedBundle);
-                arguments->setPlainText(existingArguments);
+                bundleArguments.replace(match.capturedStart(1), match.capturedLength(1), quotedBundle);
+                arguments->setPlainText(bundleArguments);
                 return;
             }
 
@@ -1060,8 +1069,6 @@ void QVOptionsDialog::editCommand(int row)
             arguments->setPlainText(openArguments);
             return;
         }
-#else
-        Q_UNUSED(arguments)
 #endif
 
         program->setText(QDir::toNativeSeparators(path));
@@ -1072,6 +1079,18 @@ void QVOptionsDialog::editCommand(int row)
     auto *placeholders = new QMenu(insertPlaceholder);
     insertPlaceholder->setMenu(placeholders);
     argumentsGroup->addWidget(insertPlaceholder, 0, Qt::AlignRight);
+    const auto updateArgumentsEditor = [program, arguments, argumentsBox, insertPlaceholder, row] {
+        const auto currentProgram = program->text().trimmed();
+        const bool isScriptText = currentProgram == CustomCommand::scriptTextProgram;
+        const bool isScriptFile = currentProgram == CustomCommand::scriptFileProgram;
+        const bool isScript = isScriptText || isScriptFile;
+        argumentsBox->setTitle(isScriptText ? tr("Script") : isScriptFile ? tr("Script File") : tr("Arguments"));
+        insertPlaceholder->setEnabled(!isScript);
+        if (isScript && row < 0 && arguments->toPlainText() == CustomCommand::filePathPlaceholder)
+            arguments->clear();
+    };
+    connect(program, &QLineEdit::textChanged, &dialog, updateArgumentsEditor);
+    updateArgumentsEditor();
     connect(placeholders->addAction(tr("File Path")), &QAction::triggered, &dialog, [arguments] {
         arguments->insertPlainText(CustomCommand::filePathPlaceholder);
         arguments->setFocus();
@@ -1120,7 +1139,12 @@ void QVOptionsDialog::editCommand(int row)
 
     command.name = name->text().trimmed();
     command.program = program->text().trimmed();
-    command.arguments = arguments->toPlainText();
+    const bool isScript =
+        command.program == CustomCommand::scriptTextProgram ||
+        command.program == CustomCommand::scriptFileProgram;
+    command.arguments = isScript ?
+        arguments->document()->toRawText().replace(QChar::ParagraphSeparator, '\n') :
+        arguments->toPlainText();
     command.confirm = confirm->isChecked();
     if (row < 0)
     {

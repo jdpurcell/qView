@@ -12,6 +12,10 @@ struct CustomCommand
     QStringList shortcuts;
     bool confirm {false};
 
+    static constexpr auto scriptTextProgram = "@ScriptText";
+    static constexpr auto scriptFileProgram = "@ScriptFile";
+    static constexpr auto scriptFileSuffix = "simp";
+
     static constexpr auto settingKey = "customcommands";
     static constexpr auto filePathPlaceholder = "%FilePath%";
 

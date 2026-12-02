@@ -195,16 +195,21 @@ void SettingsManager::copyFromOfficial()
 
 void SettingsManager::initializeSettingsLibrary()
 {
+    const auto enumSetting = [](auto defaultValue) {
+        return SSetting{static_cast<int>(defaultValue), {}, std::nullopt,
+            QMetaEnum::fromType<decltype(defaultValue)>()};
+    };
+
     // Window
     settingsLibrary.insert("bgcolorenabled", {true, {}});
     settingsLibrary.insert("bgcolor", {"#212121", {}});
     settingsLibrary.insert("checkerboardbackground", {false, {}});
-    settingsLibrary.insert("titlebarmode", {static_cast<int>(Qv::TitleBarText::Minimal), {}});
+    settingsLibrary.insert("titlebarmode", enumSetting(Qv::TitleBarText::Minimal));
     settingsLibrary.insert("customtitlebartext", {"%z - %n", {}});
-    settingsLibrary.insert("windowresizemode", {static_cast<int>(Qv::WindowResizeMode::WhenLaunching), {}});
-    settingsLibrary.insert("aftermatchingsizemode", {static_cast<int>(Qv::AfterMatchingSize::CenterOnPrevious), {}});
-    settingsLibrary.insert("minwindowresizedpercentage", {20, {}});
-    settingsLibrary.insert("maxwindowresizedpercentage", {70, {}});
+    settingsLibrary.insert("windowresizemode", enumSetting(Qv::WindowResizeMode::WhenLaunching));
+    settingsLibrary.insert("aftermatchingsizemode", enumSetting(Qv::AfterMatchingSize::CenterOnPrevious));
+    settingsLibrary.insert("minwindowresizedpercentage", {20, {}, {{0, 100}}});
+    settingsLibrary.insert("maxwindowresizedpercentage", {70, {}, {{0, 100}}});
     settingsLibrary.insert("titlebaralwaysdark", {false, {}});
     settingsLibrary.insert("quitonlastwindow", {false, {}});
     settingsLibrary.insert("menubarenabled", {false, {}});
@@ -221,11 +226,11 @@ void SettingsManager::initializeSettingsLibrary()
     settingsLibrary.insert("reusewindow", {false, {}});
     settingsLibrary.insert("persistsession", {false, {}});
     // Image
-    settingsLibrary.insert("smoothscalingmode", {static_cast<int>(Qv::SmoothScalingMode::Expensive), {}});
+    settingsLibrary.insert("smoothscalingmode", enumSetting(Qv::SmoothScalingMode::Expensive));
     settingsLibrary.insert("scalingtwoenabled", {true, {}});
     settingsLibrary.insert("smoothscalinglimitenabled", {false, {}});
-    settingsLibrary.insert("smoothscalinglimitpercent", {400, {}});
-    settingsLibrary.insert("scalefactor", {25, {}});
+    settingsLibrary.insert("smoothscalinglimitpercent", {400, {}, {{100, 6400}}});
+    settingsLibrary.insert("scalefactor", {25, {}, {{1, 200}}});
     settingsLibrary.insert("cursorzoom", {true, {}});
     settingsLibrary.insert("stickyzoom", {false, {}});
 #ifdef Q_OS_MACOS
@@ -234,26 +239,26 @@ void SettingsManager::initializeSettingsLibrary()
 #else
     settingsLibrary.insert("onetoonepixelsizing", {true, {}});
 #endif
-    settingsLibrary.insert("calculatedzoommode", {static_cast<int>(Qv::CalculatedZoomMode::ZoomToFit), {}});
+    settingsLibrary.insert("calculatedzoommode", enumSetting(Qv::CalculatedZoomMode::ZoomToFit));
     settingsLibrary.insert("fitzoomlimitenabled", {false, {}});
-    settingsLibrary.insert("fitzoomlimitpercent", {100, {}});
-    settingsLibrary.insert("fitoverscan", {0, {}});
+    settingsLibrary.insert("fitzoomlimitpercent", {100, {}, {{100, 800}}});
+    settingsLibrary.insert("fitoverscan", {0, {}, {{-5, 5}}});
     settingsLibrary.insert("constrainimageposition", {true, {}});
     settingsLibrary.insert("constraincentersmallimage", {true, {}});
     settingsLibrary.insert("disabledelayedconstraint", {false, {}});
     settingsLibrary.insert("originalsizeastoggle", {false, {}});
-    settingsLibrary.insert("colorspaceconversion", {static_cast<int>(Qv::ColorSpaceConversion::AutoDetect), {}});
+    settingsLibrary.insert("colorspaceconversion", enumSetting(Qv::ColorSpaceConversion::AutoDetect));
     // Miscellaneous
     settingsLibrary.insert("language", {"system", {}});
-    settingsLibrary.insert("sortmode", {static_cast<int>(Qv::SortMode::Name), {}});
+    settingsLibrary.insert("sortmode", enumSetting(Qv::SortMode::Name));
     settingsLibrary.insert("sortdescending", {false, {}});
-    settingsLibrary.insert("preloadingmode", {static_cast<int>(Qv::PreloadMode::Adjacent), {}});
-    settingsLibrary.insert("jumpdistance", {15, {}});
-    settingsLibrary.insert("navspeed", {50, {}});
+    settingsLibrary.insert("preloadingmode", enumSetting(Qv::PreloadMode::Adjacent));
+    settingsLibrary.insert("jumpdistance", {15, {}, {{5, 250}}});
+    settingsLibrary.insert("navspeed", {50, {}, {{0, 500}}});
     settingsLibrary.insert("loopfoldersenabled", {true, {}});
-    settingsLibrary.insert("slideshowdirection", {static_cast<int>(Qv::SlideshowDirection::Forward), {}});
-    settingsLibrary.insert("slideshowtimer", {5, {}});
-    settingsLibrary.insert("afterdelete", {static_cast<int>(Qv::AfterDelete::MoveForward), {}});
+    settingsLibrary.insert("slideshowdirection", enumSetting(Qv::SlideshowDirection::Forward));
+    settingsLibrary.insert("slideshowtimer", {5.0, {}, {{0.1, 999.9}}});
+    settingsLibrary.insert("afterdelete", enumSetting(Qv::AfterDelete::MoveForward));
     settingsLibrary.insert("askdelete", {true, {}});
     settingsLibrary.insert("allowmimecontentdetection", {false, {}});
     settingsLibrary.insert("skiphidden", {false, {}});
@@ -263,19 +268,19 @@ void SettingsManager::initializeSettingsLibrary()
     settingsLibrary.insert("disabledfileextensions", {"", {}});
     // Mouse
     settingsLibrary.insert("navigationregionsenabled", {false, {}});
-    settingsLibrary.insert("viewportdoubleclickaction", {static_cast<int>(Qv::ViewportClickAction::ToggleFullScreen), {}});
-    settingsLibrary.insert("viewportaltdoubleclickaction", {static_cast<int>(Qv::ViewportClickAction::ToggleTitlebarHidden), {}});
-    settingsLibrary.insert("viewportdragaction", {static_cast<int>(Qv::ViewportDragAction::Pan), {}});
-    settingsLibrary.insert("viewportaltdragaction", {static_cast<int>(Qv::ViewportDragAction::MoveWindow), {}});
-    settingsLibrary.insert("viewportmiddlebuttonmode", {static_cast<int>(Qv::ClickOrDrag::Click), {}});
-    settingsLibrary.insert("viewportmiddleclickaction", {static_cast<int>(Qv::ViewportClickAction::ZoomToFit), {}});
-    settingsLibrary.insert("viewportaltmiddleclickaction", {static_cast<int>(Qv::ViewportClickAction::OriginalSize), {}});
-    settingsLibrary.insert("viewportmiddledragaction", {static_cast<int>(Qv::ViewportDragAction::Pan), {}});
-    settingsLibrary.insert("viewportaltmiddledragaction", {static_cast<int>(Qv::ViewportDragAction::MoveWindow), {}});
-    settingsLibrary.insert("viewportverticalscrollaction", {static_cast<int>(Qv::ViewportScrollAction::Zoom), {}});
-    settingsLibrary.insert("viewporthorizontalscrollaction", {static_cast<int>(Qv::ViewportScrollAction::Navigate), {}});
-    settingsLibrary.insert("viewportaltverticalscrollaction", {static_cast<int>(Qv::ViewportScrollAction::Pan), {}});
-    settingsLibrary.insert("viewportalthorizontalscrollaction", {static_cast<int>(Qv::ViewportScrollAction::Pan), {}});
+    settingsLibrary.insert("viewportdoubleclickaction", enumSetting(Qv::ViewportClickAction::ToggleFullScreen));
+    settingsLibrary.insert("viewportaltdoubleclickaction", enumSetting(Qv::ViewportClickAction::ToggleTitlebarHidden));
+    settingsLibrary.insert("viewportdragaction", enumSetting(Qv::ViewportDragAction::Pan));
+    settingsLibrary.insert("viewportaltdragaction", enumSetting(Qv::ViewportDragAction::MoveWindow));
+    settingsLibrary.insert("viewportmiddlebuttonmode", enumSetting(Qv::ClickOrDrag::Click));
+    settingsLibrary.insert("viewportmiddleclickaction", enumSetting(Qv::ViewportClickAction::ZoomToFit));
+    settingsLibrary.insert("viewportaltmiddleclickaction", enumSetting(Qv::ViewportClickAction::OriginalSize));
+    settingsLibrary.insert("viewportmiddledragaction", enumSetting(Qv::ViewportDragAction::Pan));
+    settingsLibrary.insert("viewportaltmiddledragaction", enumSetting(Qv::ViewportDragAction::MoveWindow));
+    settingsLibrary.insert("viewportverticalscrollaction", enumSetting(Qv::ViewportScrollAction::Zoom));
+    settingsLibrary.insert("viewporthorizontalscrollaction", enumSetting(Qv::ViewportScrollAction::Navigate));
+    settingsLibrary.insert("viewportaltverticalscrollaction", enumSetting(Qv::ViewportScrollAction::Pan));
+    settingsLibrary.insert("viewportalthorizontalscrollaction", enumSetting(Qv::ViewportScrollAction::Pan));
 #ifdef Q_OS_MACOS
     // Works best with touchpads that accurately report ScrollPhase (macOS only currently)
     settingsLibrary.insert("scrollactioncooldown", {true, {}});
@@ -283,6 +288,6 @@ void SettingsManager::initializeSettingsLibrary()
     settingsLibrary.insert("scrollactioncooldown", {false, {}});
 #endif
     settingsLibrary.insert("cursorautohidefullscreenenabled", {true, {}});
-    settingsLibrary.insert("cursorautohidefullscreendelay", {2, {}});
+    settingsLibrary.insert("cursorautohidefullscreendelay", {2.0, {}, {{1, 99}}});
     settingsLibrary.insert(CustomCommand::settingKey, {QVariantList{}, {}});
 }

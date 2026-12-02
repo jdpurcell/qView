@@ -9,9 +9,33 @@ Custom commands let you run an external program or script while viewing an image
 3. Enter the **Arguments** the program should receive. New commands start with `%FilePath%`, which qView replaces with the full path to the open image. Write it exactly as shown. Quotes around the placeholder are optional, even when the image path contains spaces. Use double quotes around literal arguments containing spaces, such as `"C:\My Scripts\edit.ps1"`. Remove the placeholder if your command doesn't need the path. You can add it back with **Insert Placeholder → File Path**.
 4. Optionally assign a keyboard shortcut or enable **Prompt for confirmation before running**. Choose **OK** in the command dialog, then save your settings.
 
-With an image open, choose your command from **File → Commands**, the **Commands** submenu in the right-click menu, or its assigned keyboard shortcut. The program starts in the image's folder, so use absolute paths for scripts or other files stored elsewhere. qView reports errors that prevent the program from starting. It leaves the program running independently and does not wait for it to finish or check its exit code or output. If a program starts but fails during its work, try running it from a terminal to see its output.
+With an image open, choose your command from **File → Commands**, the **Commands** submenu in the right-click menu, or its assigned keyboard shortcut. External programs start in the image's folder, so use absolute paths for scripts or other files stored elsewhere. qView reports errors that prevent an external program from starting. It leaves the program running independently and does not wait for it to finish or check its exit code or output. If a program starts but fails during its work, try running it from a terminal to see its output.
 
-## Example on Windows, macOS, and Linux
+## Built-in scripting
+
+[SimpScript](https://github.com/jdpurcell/SimpScript) is a scripting language designed by [@jdpurcell](https://github.com/jdpurcell) with qView in mind. qView can run SimpScript directly. To create a script command, enter one of these keywords in **Program**.
+
+| Program | What to enter |
+| --- | --- |
+| `@ScriptText` | Paste the script into the **Script** field. |
+| `@ScriptFile` | Enter the path to a UTF-8 script in the **Script File** field. Paths with spaces need no quotes, and relative paths resolve from the open image's folder. |
+
+Selecting a `.simp` file with **Browse** fills in `@ScriptFile` and the path automatically. qView reads the file each time you run the command.
+
+For each example below, use the heading as the command name, set **Program** to `@ScriptText`, and paste the code into **Script**. `app.setSetting` saves each change and reloads qView's settings automatically.
+
+### Toggle Smooth Scaling
+
+```text
+var mode = app.getSetting("smoothscalingmode")
+app.setSetting("smoothscalingmode", when mode = 0 then 1 else 0)
+```
+
+This switches **Disabled** (`0`) to **Bilinear** (`1`) and switches any other mode, including **Expensive**, to **Disabled**. Open an image and zoom in to see the difference when you run the command.
+
+## External script examples on Windows, macOS, and Linux
+
+It's strongly recommended to use qView's built-in scripting support to update settings. If you need to update settings from an external script, the examples below show how to do so with PowerShell or a shell script.
 
 These commands toggle smooth scaling between **Disabled** and **Bilinear**. Any value other than Disabled, including Expensive, switches to Disabled first.
 

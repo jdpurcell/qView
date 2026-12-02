@@ -7,6 +7,7 @@
 #include "qvrenamedialog.h"
 #include "qvmenu.h"
 #include "qvmovie.h"
+#include "qvscriptrunner.h"
 
 #include <QFileDialog>
 #include <QMessageBox>
@@ -1199,6 +1200,18 @@ void MainWindow::runCustomCommand(const CustomCommand &command)
         QMessageBox::No
     ) != QMessageBox::Yes)
         return;
+
+    if (command.program == CustomCommand::scriptTextProgram)
+    {
+        QVScriptRunner::runText(*this, command.arguments);
+        return;
+    }
+
+    if (command.program == CustomCommand::scriptFileProgram)
+    {
+        QVScriptRunner::runFile(*this, file.absoluteDir().absoluteFilePath(command.arguments));
+        return;
+    }
 
     // Substitute after splitting so the path is never interpreted as argument syntax.
     auto arguments = QProcess::splitCommand(command.arguments);

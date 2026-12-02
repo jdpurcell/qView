@@ -1,8 +1,12 @@
 #ifndef SETTINGSMANAGER_H
 #define SETTINGSMANAGER_H
 
+#include <QMetaEnum>
 #include <QTranslator>
 #include <QVariant>
+
+#include <optional>
+#include <utility>
 
 class SettingsManager : public QObject
 {
@@ -11,6 +15,8 @@ public:
     struct SSetting {
         QVariant defaultValue;
         QVariant value;
+        std::optional<std::pair<double, double>> numericRange = std::nullopt;
+        QMetaEnum enumType = {};
     };
 
     explicit SettingsManager(QObject *parent = nullptr);

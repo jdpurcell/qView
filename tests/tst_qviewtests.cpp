@@ -1,5 +1,6 @@
 #include <QtTest>
 #include <QFile>
+#include <QFileDialog>
 #include <QBuffer>
 #include <QDataStream>
 #include <QImageReader>
@@ -8,9 +9,20 @@
 #include <QTemporaryDir>
 #include <QThreadPool>
 #include <QScopeGuard>
+#include <QMessageBox>
+#include <QDialogButtonBox>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QPushButton>
 
+#include <algorithm>
+
+#include "customcommand.h"
 #include "qvapplication.h"
 #include "qvimageloader.h"
+#include "qvoptionsdialog.h"
+#include "simpscript.h"
 
 class ImageLoaderTests : public QObject
 {
@@ -46,6 +58,18 @@ private slots:
     void testMultiFrameView();
     void testPixmapChangeAcrossDpi();
     void testClonedActionsUntracked();
+};
+
+class SimpScriptTests : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void testScript();
+    void testRecursiveExpressionDepth();
+    void testErrors_data();
+    void testErrors();
+    void testCustomCommand();
 };
 
 static QString createTestImage(const QTemporaryDir &dir, const QString &name, const QColor color)
@@ -992,6 +1016,357 @@ void ActionManagerTests::testClonedActionsUntracked()
     QCOMPARE(qvApp->getActionManager().getAllInstancesOfAction("open").length(), openCount);
 }
 
+void SimpScriptTests::testScript()
+{
+    QStringList messages;
+    const auto error = SimpScript::run(QStringLiteral(R"script(
+var total = 0
+show(when run() = 5 then "loop" else "failed")
+function run()
+    for i = 0 while i < 8 step 2
+        var local
+        if i = 0
+            local = "fresh"
+            continue
+        end
+        local = i
+        global.total += local
+        if i = 4
+            break
+        end
+    end
+    return global.total - 1
+end
+function selector()
+    function format(value)
+        return "nested " + value
+    end
+    return format
+end
+var callback = selector()
+if (callback = selector()) and not (1 / 0) != null
+    show(message: callback(when false then "wrong" else "reference"))
+end
+if 0x20000000000001 = 9007199254740992
+# Comments do not break a continuation.
+... and 0x10000000000000000 = 18446744073709551616
+... and (1e999 ?? 7) = 7 and 5e-324 > 0 and 1e-999 = 0
+... and -5.5 % 2 = -1.5 and (true or (1 / 0) > 1)
+    show("binary64")
+end
+function descend(n)
+    if n > 1
+        descend(n - 1)
+    end
+end
+descend(256)
+return
+show("unreachable")
+)script").replace('\n', "\r\n"), {
+        {"show", {"message"}, [&messages](const QVariantList &args, QString &) -> QVariant {
+            messages.append(args.front().toString());
+            return {};
+        }}
+    });
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(messages, (QStringList{"loop", "nested reference", "binary64"}));
+}
+
+void SimpScriptTests::testRecursiveExpressionDepth()
+{
+    const auto script = QStringLiteral(R"script(
+function recurse(n)
+    if n = 0
+        return 0
+    else
+        return 1 + recurse(n - 1)
+    end
+end
+
+var result = recurse(%1)
+if result = 255
+    visit()
+end
+)script");
+    int visits = 0;
+    const QList<SimpScript::HostFunction> hosts = {
+        {"visit", {}, [&visits](const QVariantList &, QString &) -> QVariant {
+            ++visits;
+            return {};
+        }}
+    };
+
+    auto error = SimpScript::run(script.arg(255), hosts);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(visits, 1);
+
+    error = SimpScript::run(script.arg(256), hosts);
+    QVERIFY2(error.contains("call depth limit exceeded (256)"), qPrintable(error));
+    QCOMPARE(visits, 1);
+}
+
+void SimpScriptTests::testErrors_data()
+{
+    QTest::addColumn<QString>("source");
+    QTest::addColumn<QString>("diagnostic");
+    QTest::addColumn<int>("visits");
+
+    QTest::newRow("before any side effects")
+        << QStringLiteral("visit()\nif false\nvar a = missing\nend")
+        << QStringLiteral("'missing' is not declared") << 0;
+    QTest::newRow("static void in lazy branch")
+        << QStringLiteral("var a = when true then 1 else visit()")
+        << QStringLiteral("does not return a value") << 0;
+    QTest::newRow("dynamic arity before argument evaluation")
+        << QStringLiteral("var action = visit\naction(sideEffect())\nfunction sideEffect()\nvisit()\nreturn 1\nend")
+        << QStringLiteral("expects 0 argument(s)") << 0;
+    QTest::newRow("left to right before type error")
+        << QStringLiteral("var x = null + get()\nfunction get()\nvisit()\nreturn 1\nend")
+        << QStringLiteral("The + operator requires two non-null numbers or two non-null strings.") << 1;
+    QTest::newRow("concatenation with untyped null")
+        << QStringLiteral("var direction\nvar text = \"Requested navigation: \" + direction")
+        << QStringLiteral("The + operator requires two non-null numbers or two non-null strings.") << 0;
+    QTest::newRow("dynamic void before call")
+        << QStringLiteral("var action = visit\nvar a = action()")
+        << QStringLiteral("does not return a value") << 0;
+    QTest::newRow("uninitialized global")
+        << QStringLiteral("get()\nvar x = 1\nfunction get()\nreturn global.x\nend")
+        << QStringLiteral("has not been initialized") << 0;
+    QTest::newRow("typed null")
+        << QStringLiteral("var a = 2\na = null\nvar b = a\nb = \"text\"")
+        << QStringLiteral("Incompatible types") << 0;
+    QTest::newRow("no captures")
+        << QStringLiteral("function outer(value)\nfunction inner()\nreturn value\nend\nend")
+        << QStringLiteral("'value' is not declared") << 0;
+    QTest::newRow("mixed returns")
+        << QStringLiteral("function f()\nreturn\nreturn null\nend")
+        << QStringLiteral("cannot mix bare and value returns") << 0;
+    QTest::newRow("comparison chain")
+        << QStringLiteral("var x = 1 = 1 = true")
+        << QStringLiteral("Comparisons cannot be chained") << 0;
+    QTest::newRow("missing continuation")
+        << QStringLiteral("visit(\n)")
+        << QStringLiteral("Expected an expression") << 0;
+    QTest::newRow("malformed hex")
+        << QStringLiteral("var x = 0x1G")
+        << QStringLiteral("Malformed numeric literal") << 0;
+    QTest::newRow("call depth")
+        << QStringLiteral("function f()\nf()\nend\nf()")
+        << QStringLiteral("call depth limit exceeded (256)") << 0;
+    QTest::newRow("unknown qualified member in unreachable code")
+        << QStringLiteral("return\nwindow.missing()")
+        << QStringLiteral("Unknown host binding 'window.missing'") << 0;
+    QTest::newRow("unknown namespace")
+        << QStringLiteral("Window.ping()")
+        << QStringLiteral("Unknown host binding 'Window.ping'") << 0;
+    QTest::newRow("namespace root is reserved")
+        << QStringLiteral("function f(window)\nend")
+        << QStringLiteral("'window' is a registered host namespace") << 0;
+    QTest::newRow("namespace root has no value")
+        << QStringLiteral("var w = window")
+        << QStringLiteral("Host namespace 'window' has no value") << 0;
+    QTest::newRow("qualified void call cannot return a value")
+        << QStringLiteral("var result = window.ping()")
+        << QStringLiteral("does not return a value") << 0;
+    QTest::newRow("loop budget")
+        << QStringLiteral("while true\nend")
+        << QStringLiteral("execution limit exceeded") << 0;
+}
+
+void SimpScriptTests::testErrors()
+{
+    QFETCH(QString, source);
+    QFETCH(QString, diagnostic);
+    QFETCH(int, visits);
+    int actualVisits = 0;
+    const auto error = SimpScript::run(source, {
+        {"visit", {}, [&actualVisits](const QVariantList &, QString &) -> QVariant {
+            ++actualVisits;
+            return {};
+        }},
+        {"window.ping", {}, [](const QVariantList &, QString &) -> QVariant { return {}; }}
+    });
+    QVERIFY2(error.startsWith("Line ") && error.contains(diagnostic), qPrintable(error));
+    QCOMPARE(actualVisits, visits);
+}
+
+void SimpScriptTests::testCustomCommand()
+{
+    QTemporaryDir dir;
+    const auto first = createTestImage(dir, "1", Qt::red);
+    QVERIFY(!first.isEmpty());
+
+    QPointer<MainWindow> window(new MainWindow);
+    const auto closeViewer = qScopeGuard([&window] {
+        if (window)
+            window->close();
+    });
+    window->show();
+    window->openFile(first);
+    QTRY_VERIFY(window->canRunCustomCommand());
+
+    QVOptionsDialog settings;
+    auto *categories = settings.findChild<QListWidget *>("categoryList");
+    QVERIFY(categories);
+    const auto commands = categories->findItems("Commands", Qt::MatchExactly);
+    QCOMPARE(commands.size(), 1);
+    categories->setCurrentItem(commands.front());
+
+    const auto buttons = settings.findChildren<QPushButton *>();
+    const auto add = std::find_if(buttons.cbegin(), buttons.cend(), [](const auto *button) {
+        return button->text() == "Add";
+    });
+    QVERIFY(add != buttons.cend());
+
+    const auto messagePrefix = QStringLiteral("<b>%FilePath%</b>\u00a0ok");
+    const auto firstLine = QStringLiteral("var text = \"%1\"").arg(messagePrefix);
+    const auto lastLines = QStringLiteral(R"script(
+app.setSetting("sortdescending", true)
+app.setSetting("calculatedzoommode", 1)
+app.setSetting("slideshowtimer", 3.5)
+app.setSetting("customtitlebartext", "0")
+var getSetting = app.getSetting
+if getSetting("sortdescending") and getSetting("calculatedzoommode") = 1
+... and getSetting("slideshowtimer") = 3.5 and getSetting("customtitlebartext") = "0"
+    var details = convert.toString(getSetting("calculatedzoommode")) + " " + convert.toString(1.2345678901234567)
+    ... + " " + convert.toString(true) + " " + convert.toString(false)
+    ... + " " + convert.toString(null) + " " + convert.toString(1 / 0)
+    window.showMessage(message: convert.toString(text) + " " + details)
+end
+)script").trimmed();
+    QTimer::singleShot(0, &settings, [&] {
+        auto *editor = settings.findChild<QDialog *>();
+        QVERIFY(editor);
+        auto closeEditor = qScopeGuard([editor] { editor->reject(); });
+        const auto fields = editor->findChildren<QLineEdit *>();
+        QCOMPARE(fields.size(), 3);
+        auto *arguments = editor->findChild<QPlainTextEdit *>();
+        QVERIFY(arguments);
+        fields[0]->setText("Script");
+        fields[1]->setText(CustomCommand::scriptTextProgram);
+        QVERIFY(arguments->toPlainText().isEmpty());
+
+        arguments->insertPlainText(firstLine);
+        QTest::keyClick(arguments, Qt::Key_Return);
+        arguments->insertPlainText(lastLines);
+        auto *editorButtons = editor->findChild<QDialogButtonBox *>();
+        QVERIFY(editorButtons);
+        auto *ok = editorButtons->button(QDialogButtonBox::Ok);
+        QVERIFY(ok->isEnabled());
+        closeEditor.dismiss();
+        ok->click();
+    });
+    (*add)->click();
+
+    auto *settingsButtons = settings.findChild<QDialogButtonBox *>("buttonBox");
+    QVERIFY(settingsButtons);
+    auto *apply = settingsButtons->button(QDialogButtonBox::Apply);
+    QVERIFY(apply->isEnabled());
+    apply->click();
+    const auto saved = qvApp->getSettingsManager().getSetting(CustomCommand::settingKey).toList();
+    QCOMPARE(saved.size(), 1);
+    const auto command = CustomCommand::fromVariant(saved.front());
+    QCOMPARE(command.arguments, firstLine + '\n' + lastLines);
+
+    const auto actions = window->findChildren<QAction *>();
+    const auto scriptAction = std::find_if(actions.cbegin(), actions.cend(), [](const auto *action) {
+        return action->data().toStringList() == QStringList{"customcommand", "0"};
+    });
+    QVERIFY(scriptAction != actions.cend());
+    QVERIFY((*scriptAction)->isEnabled());
+
+    QString message;
+    Qt::TextFormat format = Qt::AutoText;
+    QTimer dismiss;
+    connect(&dismiss, &QTimer::timeout, window, [&] {
+        if (auto *box = window->findChild<QMessageBox *>())
+        {
+            message = box->text();
+            format = box->textFormat();
+            box->accept();
+        }
+    });
+    dismiss.start(10);
+    (*scriptAction)->trigger();
+    dismiss.stop();
+    QCOMPARE(message, messagePrefix + " 1 1.2345678901234567 true false null null");
+    QCOMPARE(format, Qt::PlainText);
+    const QSettings persisted;
+    QVERIFY(persisted.value("options/sortdescending").toBool());
+    QCOMPARE(persisted.value("options/calculatedzoommode").toInt(), 1);
+    QCOMPARE(persisted.value("options/slideshowtimer").toDouble(), 3.5);
+    QCOMPARE(persisted.value("options/customtitlebartext").toString(), QString("0"));
+
+    window->runCustomCommand({
+        "Script", CustomCommand::scriptTextProgram, "app.setSetting(\"calculatedzoommode\", 99)", {}, false
+    });
+    auto *errorBox = window->findChild<QMessageBox *>();
+    QVERIFY(errorBox);
+    QVERIFY(errorBox->text().contains("has no enum value 99"));
+    errorBox->accept();
+    QCOMPARE(persisted.value("options/calculatedzoommode").toInt(), 1);
+
+    const QString scriptName = "test script.SIMP";
+    QFile script(dir.filePath(scriptName));
+    const auto writeScript = [&script](const QByteArray &source) {
+        if (!script.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return false;
+        const bool written = script.write(source) == source.size();
+        script.close();
+        return written;
+    };
+    QVERIFY(writeScript(QByteArray("\xEF\xBB\xBF") + "app.setSetting(\"customtitlebartext\", \"from file\")"));
+    const bool nativeDialogsDisabled = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restoreNativeDialogs = qScopeGuard([nativeDialogsDisabled] {
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDialogsDisabled);
+    });
+    bool selectedScriptFile = false;
+    QTimer::singleShot(0, &settings, [&] {
+        auto *editor = settings.findChild<QDialog *>();
+        QVERIFY(editor);
+        const auto closeEditor = qScopeGuard([editor] { editor->reject(); });
+        const auto fields = editor->findChildren<QLineEdit *>();
+        QCOMPARE(fields.size(), 3);
+        auto *arguments = editor->findChild<QPlainTextEdit *>();
+        QVERIFY(arguments);
+        const auto buttons = editor->findChildren<QPushButton *>();
+        const auto browse = std::find_if(buttons.cbegin(), buttons.cend(), [](const auto *button) {
+            return button->text() == "Browse...";
+        });
+        QVERIFY(browse != buttons.cend());
+
+        QTimer::singleShot(0, editor, [&] {
+            auto *picker = editor->findChild<QFileDialog *>();
+            QVERIFY(picker);
+            picker->setDirectory(dir.path());
+            picker->selectFile(scriptName);
+            static_cast<QDialog *>(picker)->accept();
+        });
+        (*browse)->click();
+        QCOMPARE(fields[1]->text(), QString(CustomCommand::scriptFileProgram));
+        QCOMPARE(arguments->toPlainText(), QDir::toNativeSeparators(script.fileName()));
+        selectedScriptFile = true;
+    });
+    (*add)->click();
+    QVERIFY(selectedScriptFile);
+
+    const CustomCommand fileCommand{"Script", CustomCommand::scriptFileProgram, scriptName, {}, false};
+    window->runCustomCommand(fileCommand);
+    QCOMPARE(persisted.value("options/customtitlebartext").toString(), QString("from file"));
+
+    QVERIFY(writeScript(QStringLiteral("app.setSetting(\"customtitlebartext\", \"caf\u00e9\")").toUtf8()));
+    window->runCustomCommand(fileCommand);
+    QCOMPARE(persisted.value("options/customtitlebartext").toString(), QStringLiteral("caf\u00e9"));
+
+    QVERIFY(writeScript(QByteArray("\xc3", 1)));
+    window->runCustomCommand(fileCommand);
+    auto *encodingError = window->findChild<QMessageBox *>();
+    QVERIFY(encodingError);
+    QVERIFY(encodingError->text().contains("not valid UTF-8"));
+    encodingError->accept();
+}
+
 int main(int argc, char *argv[])
 {
     QTemporaryDir settingsDir;
@@ -1007,8 +1382,10 @@ int main(int argc, char *argv[])
 
     ImageLoaderTests imageLoaderTests;
     ActionManagerTests actionManagerTests;
+    SimpScriptTests simpScriptTests;
     int result = QTest::qExec(&imageLoaderTests, argc, argv);
     result |= QTest::qExec(&actionManagerTests, argc, argv);
+    result |= QTest::qExec(&simpScriptTests, argc, argv);
     return result;
 }
 
