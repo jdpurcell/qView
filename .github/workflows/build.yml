@@ -30,12 +30,12 @@ jobs:
             qtModules: 'qtimageformats'
             buildArch: 'Universal'
             zipArtifact: false
-          - runner: 'macos-15'
-            qtVersion: '6.7.3'
-            osSuffix: '_legacy'
-            qtModules: 'qtimageformats'
-            buildArch: 'Universal'
-            zipArtifact: false
+          # - runner: 'macos-15'
+          #   qtVersion: '6.7.3'
+          #   osSuffix: '_legacy'
+          #   qtModules: 'qtimageformats'
+          #   buildArch: 'Universal'
+          #   zipArtifact: false
           - runner: 'windows-2022'
             qtVersion: '6.12.1'
             qtArch: 'win64_msvc2022_64'
