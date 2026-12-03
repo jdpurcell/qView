@@ -20,6 +20,8 @@ struct HostFunction
     bool returnsValue = false;
 };
 
+bool isKeyword(const QString &word);
+
 // Validate the complete script before running it. Returns an empty string on
 // success, or the first diagnostic with its physical source location.
 QString run(const QString &source, const QList<HostFunction> &hostFunctions);

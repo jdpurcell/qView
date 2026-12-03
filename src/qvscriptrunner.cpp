@@ -61,11 +61,11 @@ QVariant getScriptSetting(const SettingsManager &manager, const QString &key, QS
     return value;
 }
 
-void setScriptSetting(SettingsManager &manager, const QString &key, const QVariant &value, QString &error)
+QVariant validateScriptSetting(const SettingsManager &manager, const QString &key, const QVariant &value, QString &error)
 {
     const auto *entry = findScriptSetting(manager, key, error);
     if (!entry)
-        return;
+        return {};
 
     const auto type = entry->defaultValue.userType();
     QVariant stored = value;
@@ -75,7 +75,7 @@ void setScriptSetting(SettingsManager &manager, const QString &key, const QVaria
         if (value.userType() != QMetaType::Double || !std::isfinite(number))
         {
             error = QCoreApplication::translate("SettingsManager", "Option '%1' requires a non-null number.").arg(key);
-            return;
+            return {};
         }
         if (type == QMetaType::Int)
         {
@@ -83,14 +83,14 @@ void setScriptSetting(SettingsManager &manager, const QString &key, const QVaria
                 || number > std::numeric_limits<int>::max())
             {
                 error = QCoreApplication::translate("SettingsManager", "Option '%1' requires a whole number in the integer range.").arg(key);
-                return;
+                return {};
             }
             const auto integer = static_cast<int>(number);
             if (entry->enumType.isValid() && !entry->enumType.valueToKey(integer))
             {
                 error = QCoreApplication::translate("SettingsManager", "Option '%1' has no enum value %2.")
                     .arg(key).arg(integer);
-                return;
+                return {};
             }
             stored = integer;
         }
@@ -100,7 +100,7 @@ void setScriptSetting(SettingsManager &manager, const QString &key, const QVaria
             if (number < minimum || number > maximum)
             {
                 error = QCoreApplication::translate("SettingsManager", "Option '%1' requires a value between %2 and %3.").arg(key).arg(minimum).arg(maximum);
-                return;
+                return {};
             }
         }
     }
@@ -109,22 +109,49 @@ void setScriptSetting(SettingsManager &manager, const QString &key, const QVaria
         error = type == QMetaType::Bool
             ? QCoreApplication::translate("SettingsManager", "Option '%1' requires a non-null boolean.").arg(key)
             : QCoreApplication::translate("SettingsManager", "Option '%1' requires a non-null string.").arg(key);
-        return;
+        return {};
     }
 
     if (type == QMetaType::QString && stored.toString().isNull())
         stored = QStringLiteral("");
 
+    return stored;
+}
+
+QString saveScriptSettings(SettingsManager &manager, const QVariantMap &pendingSettings)
+{
     QSettings settings;
     settings.beginGroup("options");
-    settings.setValue(key, stored);
+    for (auto setting = pendingSettings.cbegin(); setting != pendingSettings.cend(); ++setting)
+        settings.setValue(setting.key(), setting.value());
+
     settings.sync();
     if (settings.status() != QSettings::NoError)
-    {
-        error = QCoreApplication::translate("SettingsManager", "Could not save option '%1'.").arg(key);
-        return;
-    }
+        return QCoreApplication::translate("SettingsManager", "Could not save script settings.");
+
     manager.loadSettings();
+    return {};
+}
+
+QVariant getWindowSetting(const MainWindow &window, const QString &key)
+{
+    if (key == "sortmode")
+        return static_cast<int>(window.getSortMode());
+    if (key == "sortdescending")
+        return window.getSortDescending();
+    if (key == "stickyzoom")
+        return window.getStickyZoom();
+    return {};
+}
+
+void applyWindowSettings(MainWindow &window, const QVariantMap &pending)
+{
+    if (pending.contains("sortmode"))
+        window.setSortMode(static_cast<Qv::SortMode>(pending.value("sortmode").toInt()));
+    if (pending.contains("sortdescending"))
+        window.setSortDescending(pending.value("sortdescending").toBool());
+    if (pending.contains("stickyzoom"))
+        window.setStickyZoom(pending.value("stickyzoom").toBool());
 }
 
 void showScriptError(MainWindow &viewer, const QString &error)
@@ -188,7 +215,46 @@ void QVScriptRunner::runText(MainWindow &viewer, const QString &source)
 {
     const QPointer<MainWindow> window(&viewer);
     const auto closed = tr("The viewer window closed during script execution.");
-    const auto error = SimpScript::run(source, {
+    QVariantMap pendingSettings;
+    QVariantMap pendingWindowSettings;
+    const auto readWindowSetting = [window, closed](const QVariant &argument, QString &error) -> QVariant {
+        if (!window)
+        {
+            error = closed;
+            return {};
+        }
+        if (argument.userType() != QMetaType::QString)
+        {
+            error = tr("Expected a non-null string option key.");
+            return {};
+        }
+
+        const auto key = argument.toString();
+        const auto value = getWindowSetting(*window, key);
+        if (!value.isValid())
+            error = tr("Unknown or unsupported window option '%1'.").arg(key);
+        return value;
+    };
+    auto error = SimpScript::run(source, {
+        {"window.getSetting", {"key"}, [&pendingWindowSettings, &readWindowSetting](
+            const QVariantList &arguments, QString &error
+        ) -> QVariant {
+            const auto value = readWindowSetting(arguments.front(), error);
+            if (!value.isValid())
+                return {};
+            return pendingWindowSettings.value(arguments.front().toString(), value);
+        }, true},
+        {"window.setSetting", {"key", "value"}, [&pendingWindowSettings, &readWindowSetting](
+            const QVariantList &arguments, QString &error
+        ) -> QVariant {
+            if (!readWindowSetting(arguments.front(), error).isValid())
+                return {};
+            const auto key = arguments.front().toString();
+            const auto value = validateScriptSetting(qvApp->getSettingsManager(), key, arguments.at(1), error);
+            if (value.isValid())
+                pendingWindowSettings.insert(key, value);
+            return {};
+        }},
         {"window.showMessage", {"message"}, [window, closed](const QVariantList &arguments, QString &error) -> QVariant {
             if (!window)
             {
@@ -201,14 +267,7 @@ void QVScriptRunner::runText(MainWindow &viewer, const QString &source)
                 return {};
             }
 
-            QPointer<QMessageBox> message(new QMessageBox(
-                QMessageBox::Information, tr("Message from script"), arguments.front().toString(), QMessageBox::Ok, window
-            ));
-            message->setTextFormat(Qt::PlainText);
-            message->exec();
-            delete message.data();
-            if (!window)
-                error = closed;
+            window->showStatusMessage(arguments.front().toString());
             return {};
         }},
         {"convert.toString", {"value"}, [](const QVariantList &arguments, QString &error) -> QVariant {
@@ -224,24 +283,36 @@ void QVScriptRunner::runText(MainWindow &viewer, const QString &source)
                 return {};
             }
         }, true},
-        {"app.getSetting", {"key"}, [](const QVariantList &arguments, QString &error) -> QVariant {
+        {"app.getSetting", {"key"}, [&pendingSettings](const QVariantList &arguments, QString &error) -> QVariant {
             if (arguments.front().userType() != QMetaType::QString)
             {
                 error = tr("Expected a non-null string option key.");
                 return {};
             }
-            return getScriptSetting(qvApp->getSettingsManager(), arguments.front().toString(), error);
+            const auto key = arguments.front().toString();
+            const auto pending = pendingSettings.constFind(key);
+            if (pending != pendingSettings.cend())
+                return pending.value();
+
+            return getScriptSetting(qvApp->getSettingsManager(), key, error);
         }, true},
-        {"app.setSetting", {"key", "value"}, [](const QVariantList &arguments, QString &error) -> QVariant {
+        {"app.setSetting", {"key", "value"}, [&pendingSettings](const QVariantList &arguments, QString &error) -> QVariant {
             if (arguments.front().userType() != QMetaType::QString)
             {
                 error = tr("Expected a non-null string option key.");
                 return {};
             }
-            setScriptSetting(qvApp->getSettingsManager(), arguments.front().toString(), arguments.at(1), error);
+            const auto key = arguments.front().toString();
+            const auto value = validateScriptSetting(qvApp->getSettingsManager(), key, arguments.at(1), error);
+            if (value.isValid())
+                pendingSettings.insert(key, value);
             return {};
         }}
     });
+    if (error.isEmpty() && !pendingSettings.isEmpty())
+        error = saveScriptSettings(qvApp->getSettingsManager(), pendingSettings);
+    if (error.isEmpty() && window)
+        applyWindowSettings(*window, pendingWindowSettings);
     if (!error.isEmpty() && window)
         showScriptError(*window, error);
 }

@@ -1251,6 +1251,11 @@ private:
 };
 }
 
+bool isKeyword(const QString &word)
+{
+    return keywords.contains(word);
+}
+
 QString run(const QString &source, const QList<HostFunction> &hostFunctions)
 {
     try

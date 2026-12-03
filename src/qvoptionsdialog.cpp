@@ -3,6 +3,7 @@
 #include "qvapplication.h"
 #include "qvshortcutdialog.h"
 #include "customcommand.h"
+#include "simpscript.h"
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGroupBox>
@@ -16,9 +17,15 @@
 #include <QScreen>
 #include <QMessageBox>
 #include <QSettings>
+#include <QSyntaxHighlighter>
 #include <QWindow>
 
 #include <QDebug>
+
+namespace
+{
+QSyntaxHighlighter *createScriptHighlighter(QPlainTextEdit *editor);
+}
 
 QVOptionsDialog::QVOptionsDialog(QWidget *parent) :
     QDialog(parent),
@@ -1079,13 +1086,17 @@ void QVOptionsDialog::editCommand(int row)
     auto *placeholders = new QMenu(insertPlaceholder);
     insertPlaceholder->setMenu(placeholders);
     argumentsGroup->addWidget(insertPlaceholder, 0, Qt::AlignRight);
-    const auto updateArgumentsEditor = [program, arguments, argumentsBox, insertPlaceholder, row] {
+    auto *highlighter = createScriptHighlighter(arguments);
+    const auto updateArgumentsEditor = [program, arguments, argumentsBox, insertPlaceholder, highlighter, row] {
         const auto currentProgram = program->text().trimmed();
         const bool isScriptText = currentProgram == CustomCommand::scriptTextProgram;
         const bool isScriptFile = currentProgram == CustomCommand::scriptFileProgram;
         const bool isScript = isScriptText || isScriptFile;
         argumentsBox->setTitle(isScriptText ? tr("Script") : isScriptFile ? tr("Script File") : tr("Arguments"));
         insertPlaceholder->setEnabled(!isScript);
+        auto *highlightedDocument = isScriptText ? arguments->document() : nullptr;
+        if (highlighter->document() != highlightedDocument)
+            highlighter->setDocument(highlightedDocument);
         if (isScript && row < 0 && arguments->toPlainText() == CustomCommand::filePathPlaceholder)
             arguments->clear();
     };
@@ -1195,4 +1206,64 @@ QString QVOptionsDialog::findShortcutConflict(const QKeySequence &sequence, int 
             return command.name;
     }
     return {};
+}
+
+namespace
+{
+class ScriptHighlighter : public QSyntaxHighlighter
+{
+public:
+    explicit ScriptHighlighter(QPlainTextEdit *editor)
+        : QSyntaxHighlighter(editor), editor(editor)
+    {
+        editor->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        if (event->type() == QEvent::PaletteChange)
+            rehighlight();
+        return QSyntaxHighlighter::eventFilter(object, event);
+    }
+
+    void highlightBlock(const QString &text) override
+    {
+        // Match strings as a unit so an escaped quote or # cannot end one.
+        static const QRegularExpression tokens(QStringLiteral(
+            R"re((?<comment>#.*)|)re"
+            R"re((?<string>"(?:[^"\\]|\\.)*(?:"|\\?$))|)re"
+            R"re((?<continuation>^[ \t]*\.\.\.(?=[ \t]))|)re"
+            R"re((?<number>(?:0[xX][0-9A-Fa-f]+|[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?![a-zA-Z0-9_]))|)re"
+            R"re((?<word>[a-zA-Z_][a-zA-Z0-9_]*))re"
+        ));
+        const auto palette = editor->palette();
+        const bool dark = palette.color(QPalette::Base).lightness() < 128;
+        auto matches = tokens.globalMatch(text);
+        while (matches.hasNext())
+        {
+            const auto match = matches.next();
+            QColor color;
+            if (match.capturedStart("comment") >= 0)
+                color = dark ? QColor("#a3a3a3") : QColor("#666666");
+            else if (match.capturedStart("string") >= 0)
+                color = dark ? QColor("#a7d58b") : QColor("#327329");
+            else if (match.capturedStart("number") >= 0)
+                color = dark ? QColor("#efbd85") : QColor("#9c4900");
+            else if (match.capturedStart("continuation") >= 0 || SimpScript::isKeyword(match.captured("word")))
+                color = dark ? QColor("#a7baff") : QColor("#454bae");
+
+            if (color.isValid())
+                setFormat(match.capturedStart(), match.capturedLength(), color);
+        }
+    }
+
+private:
+    QPlainTextEdit *editor;
+};
+
+QSyntaxHighlighter *createScriptHighlighter(QPlainTextEdit *editor)
+{
+    return new ScriptHighlighter(editor);
+}
 }

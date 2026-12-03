@@ -1205,6 +1205,12 @@ void SimpScriptTests::testCustomCommand()
     window->openFile(first);
     QTRY_VERIFY(window->canRunCustomCommand());
 
+    QPointer<MainWindow> otherWindow(new MainWindow);
+    const auto closeOtherViewer = qScopeGuard([&otherWindow] {
+        if (otherWindow)
+            otherWindow->close();
+    });
+    window->setSortMode(Qv::SortMode::Size);
     QVOptionsDialog settings;
     auto *categories = settings.findChild<QListWidget *>("categoryList");
     QVERIFY(categories);
@@ -1221,17 +1227,26 @@ void SimpScriptTests::testCustomCommand()
     const auto messagePrefix = QStringLiteral("<b>%FilePath%</b>\u00a0ok");
     const auto firstLine = QStringLiteral("var text = \"%1\"").arg(messagePrefix);
     const auto lastLines = QStringLiteral(R"script(
+var mode = window.getSetting("sortmode")
+window.setSetting("sortmode", (mode + 1) % 6)
+window.setSetting("sortdescending", false)
+window.setSetting("stickyzoom", true)
 app.setSetting("sortdescending", true)
+app.setSetting("calculatedzoommode", 2)
 app.setSetting("calculatedzoommode", 1)
 app.setSetting("slideshowtimer", 3.5)
 app.setSetting("customtitlebartext", "0")
 var getSetting = app.getSetting
 if getSetting("sortdescending") and getSetting("calculatedzoommode") = 1
+... and window.getSetting("sortmode") = 4 and not window.getSetting("sortdescending")
+... and window.getSetting("stickyzoom")
 ... and getSetting("slideshowtimer") = 3.5 and getSetting("customtitlebartext") = "0"
     var details = convert.toString(getSetting("calculatedzoommode")) + " " + convert.toString(1.2345678901234567)
     ... + " " + convert.toString(true) + " " + convert.toString(false)
     ... + " " + convert.toString(null) + " " + convert.toString(1 / 0)
-    window.showMessage(message: convert.toString(text) + " " + details)
+    if convert.toString(text) = text and details = "1 1.2345678901234567 true false null null"
+        window.showMessage(message: text + " " + details)
+    end
 end
 )script").trimmed();
     QTimer::singleShot(0, &settings, [&] {
@@ -1275,35 +1290,50 @@ end
     QVERIFY(scriptAction != actions.cend());
     QVERIFY((*scriptAction)->isEnabled());
 
-    QString message;
-    Qt::TextFormat format = Qt::AutoText;
-    QTimer dismiss;
-    connect(&dismiss, &QTimer::timeout, window, [&] {
-        if (auto *box = window->findChild<QMessageBox *>())
-        {
-            message = box->text();
-            format = box->textFormat();
-            box->accept();
-        }
-    });
-    dismiss.start(10);
-    (*scriptAction)->trigger();
-    dismiss.stop();
-    QCOMPARE(message, messagePrefix + " 1 1.2345678901234567 true false null null");
-    QCOMPARE(format, Qt::PlainText);
     const QSettings persisted;
+    QSignalSpy settingsUpdated(&qvApp->getSettingsManager(), &SettingsManager::settingsUpdated);
+    auto *overlay = window->findChild<QWidget *>("statusMessageOverlay");
+    QVERIFY(overlay);
+    QVERIFY(overlay->isHidden());
+
+    (*scriptAction)->trigger();
+    QVERIFY(overlay->isVisible());
+    auto *view = window->findChild<QVGraphicsView *>();
+    QVERIFY(view);
+    auto *viewport = view->viewport();
+    const auto overlayGeometry = overlay->geometry();
+    QCOMPARE(overlayGeometry, viewport->geometry());
+    viewport->scroll(12, 18);
+    QCOMPARE(overlay->geometry(), overlayGeometry);
+    QVERIFY(!window->findChild<QMessageBox *>());
+    QCOMPARE(settingsUpdated.size(), 1);
     QVERIFY(persisted.value("options/sortdescending").toBool());
+    QCOMPARE(window->getSortMode(), Qv::SortMode::Type);
+    QVERIFY(!window->getSortDescending());
+    QVERIFY(window->getStickyZoom());
+    QCOMPARE(otherWindow->getSortMode(), Qv::SortMode::Name);
+    QVERIFY(otherWindow->getSortDescending());
+    QVERIFY(!otherWindow->getStickyZoom());
     QCOMPARE(persisted.value("options/calculatedzoommode").toInt(), 1);
     QCOMPARE(persisted.value("options/slideshowtimer").toDouble(), 3.5);
     QCOMPARE(persisted.value("options/customtitlebartext").toString(), QString("0"));
 
+    QTRY_VERIFY(overlay->isHidden());
     window->runCustomCommand({
-        "Script", CustomCommand::scriptTextProgram, "app.setSetting(\"calculatedzoommode\", 99)", {}, false
+        "Script", CustomCommand::scriptTextProgram,
+        "app.setSetting(\"customtitlebartext\", \"discard this\")\n"
+        "window.showMessage(\"About to set the sort mode\")\n"
+        "window.setSetting(\"stickyzoom\", false)\nwindow.setSetting(\"sortmode\", 99)",
+        {}, false
     });
+    QVERIFY(overlay->isVisible());
     auto *errorBox = window->findChild<QMessageBox *>();
     QVERIFY(errorBox);
     QVERIFY(errorBox->text().contains("has no enum value 99"));
     errorBox->accept();
+    QCOMPARE(persisted.value("options/customtitlebartext").toString(), QString("0"));
+    QCOMPARE(settingsUpdated.size(), 1);
+    QVERIFY(window->getStickyZoom());
     QCOMPARE(persisted.value("options/calculatedzoommode").toInt(), 1);
 
     const QString scriptName = "test script.SIMP";

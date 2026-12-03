@@ -22,16 +22,47 @@ With an image open, choose your command from **File → Commands**, the **Comman
 
 Selecting a `.simp` file with **Browse** fills in `@ScriptFile` and the path automatically. qView reads the file each time you run the command.
 
-For each example below, use the heading as the command name, set **Program** to `@ScriptText`, and paste the code into **Script**. `app.setSetting` saves each change and reloads qView's settings automatically.
+For each example below, use the heading as the command name, set **Program** to `@ScriptText`, and paste the code into **Script**. `app.setSetting` stages changes for the duration of the script, and `app.getSetting` can read them back immediately. qView saves and applies the changes after the script finishes successfully. If the script fails, qView discards its staged changes.
 
 ### Toggle Smooth Scaling
 
 ```text
 var mode = app.getSetting("smoothscalingmode")
-app.setSetting("smoothscalingmode", when mode = 0 then 1 else 0)
+var newMode = when mode = 0 then 1 else 0
+app.setSetting("smoothscalingmode", newMode)
+window.showMessage("Changed smooth scaling: " + (when newMode = 0 then "Disabled" else "Bilinear"))
 ```
 
 This switches **Disabled** (`0`) to **Bilinear** (`1`) and switches any other mode, including **Expensive**, to **Disabled**. Open an image and zoom in to see the difference when you run the command.
+
+### Window settings
+
+`window.getSetting` reads the invoking window's current value, and `window.setSetting` changes only that window. Both support `sortmode`, `sortdescending`, and `stickyzoom`. Scripts can read their staged window changes immediately. qView applies them after successful execution, after applying any app-wide changes from the same script.
+
+#### Cycle Sort Mode
+
+```text
+var mode = (window.getSetting("sortmode") + 1) % 6
+window.setSetting("sortmode", mode)
+var name =
+... when mode = 0 then "Name"
+... when mode = 1 then "Date Modified"
+... when mode = 2 then "Date Created"
+... when mode = 3 then "Size"
+... when mode = 4 then "Type"
+... else "Random"
+window.showMessage("Changed sort mode: " + name)
+```
+
+This cycles through **Name**, **Date Modified**, **Date Created**, **Size**, **Type**, and **Random**, then wraps back to **Name**.
+
+#### Toggle Sort Direction
+
+```text
+var descending = not window.getSetting("sortdescending")
+window.setSetting("sortdescending", descending)
+window.showMessage("Changed sort direction: " + (when descending then "Descending" else "Ascending"))
+```
 
 ## External script examples on Windows, macOS, and Linux
 

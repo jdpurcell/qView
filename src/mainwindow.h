@@ -19,6 +19,7 @@ class MainWindow;
 struct CustomCommand;
 
 class QLabel;
+class StatusMessageOverlay;
 class QGraphicsOpacityEffect;
 class QPropertyAnimation;
 
@@ -81,6 +82,7 @@ public:
     void openContainingFolder();
 
     bool canRunCustomCommand() const;
+    void showStatusMessage(const QString &message);
     void runCustomCommand(const CustomCommand &command);
 
     void openWith(const OpenWith::OpenWithItem &exec);
@@ -110,6 +112,10 @@ public:
     void setZoomToFit(const bool value);
 
     void setFillWindow(const bool value);
+
+    bool getStickyZoom() const { return graphicsView->getStickyZoom(); }
+    Qv::SortMode getSortMode() const { return graphicsView->getSortMode(); }
+    bool getSortDescending() const { return graphicsView->getSortDescending(); }
 
     void setStickyZoom(const bool value);
 
@@ -232,6 +238,7 @@ private:
     Ui::MainWindow *ui;
     QVGraphicsView *graphicsView;
 
+    StatusMessageOverlay *statusMessageOverlay;
     QLabel *titlebarBubble;
     QGraphicsOpacityEffect *titlebarBubbleOpacityEffect;
     QTimer *titlebarBubbleHideTimer;

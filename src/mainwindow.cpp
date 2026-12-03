@@ -40,6 +40,10 @@
 #include <QLabel>
 #include <QGraphicsOpacityEffect>
 #include <QPropertyAnimation>
+#include <QTextLayout>
+#include <QTimer>
+
+#include <deque>
 
 #include <memory>
 
@@ -75,6 +79,135 @@ protected:
 };
 }
 
+class StatusMessageOverlay : public QWidget
+{
+public:
+    explicit StatusMessageOverlay(QWidget *viewport)
+        : QWidget(viewport->parentWidget()), viewport(viewport)
+    {
+        setObjectName("statusMessageOverlay");
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setFocusPolicy(Qt::NoFocus);
+        hide();
+
+        auto *opacityEffect = new QGraphicsOpacityEffect(this);
+        opacityEffect->setOpacity(0.75);
+        setGraphicsEffect(opacityEffect);
+
+        // A sibling stays fixed when the scroll area moves the viewport contents.
+        viewport->installEventFilter(this);
+        clock.start();
+        expiryTimer.setSingleShot(true);
+        expiryTimer.setTimerType(Qt::PreciseTimer);
+        connect(&expiryTimer, &QTimer::timeout, this, [this] { expireMessages(); });
+    }
+
+    void appendMessage(const QString &text)
+    {
+        constexpr int maxCount = 100;
+        constexpr int maxLength = 4096;
+        if (text.isEmpty())
+            return;
+
+        QString boundedText = text;
+        if (text.size() > maxLength)
+        {
+            auto start = text.size() - maxLength;
+            if (text.at(start).isLowSurrogate() && text.at(start - 1).isHighSurrogate())
+                ++start;
+            boundedText = text.mid(start);
+        }
+        if (messages.size() >= maxCount)
+            messages.pop_front();
+        messages.push_back({boundedText, clock.elapsed() + 3000});
+        expireMessages();
+        setGeometry(viewport->geometry());
+        raise();
+        show();
+    }
+
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        if (event->type() == QEvent::Resize || event->type() == QEvent::Move)
+            setGeometry(viewport->geometry());
+        return QWidget::eventFilter(object, event);
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        constexpr int margin = 12;
+        constexpr int horizontalPadding = 5;
+        constexpr int verticalPadding = 2;
+        const int lineWidth = width() - 2 * (margin + horizontalPadding);
+        if (lineWidth <= 0)
+            return;
+
+        QPainter painter(this);
+        painter.setPen(Qt::white);
+        const int top = height() / 2;
+        qreal bottom = height() - margin;
+        for (auto message = messages.crbegin(); message != messages.crend(); ++message)
+        {
+            QString text = message->text;
+            text.replace("\r\n", "\n").replace('\r', '\n').replace('\n', QChar::LineSeparator);
+            QTextLayout layout(text, font(), this);
+            QTextOption option;
+            option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+            layout.setTextOption(option);
+            layout.beginLayout();
+            qreal messageHeight = 0;
+            for (auto line = layout.createLine(); line.isValid(); line = layout.createLine())
+            {
+                line.setLineWidth(lineWidth);
+                messageHeight += line.height() + 2 * verticalPadding;
+            }
+            layout.endLayout();
+
+            // Keep older messages whole. For an oversized newest message, show its last lines.
+            if (message != messages.crbegin() && bottom - messageHeight < top)
+                break;
+            for (int index = layout.lineCount(); index > 0; --index)
+            {
+                const auto line = layout.lineAt(index - 1);
+                const auto lineHeight = line.height() + 2 * verticalPadding;
+                if (bottom - lineHeight < top)
+                    return;
+                bottom -= lineHeight;
+                painter.fillRect(QRectF(margin, bottom, line.naturalTextWidth() + 2 * horizontalPadding, lineHeight), Qt::black);
+                line.draw(&painter, QPointF(margin + horizontalPadding, bottom + verticalPadding));
+            }
+        }
+    }
+
+private:
+    void expireMessages()
+    {
+        const auto now = clock.elapsed();
+        while (!messages.empty() && messages.front().expiresAt <= now)
+            messages.pop_front();
+
+        if (messages.empty())
+            hide();
+        else
+        {
+            expiryTimer.start(static_cast<int>(messages.front().expiresAt - now));
+            update();
+        }
+    }
+
+    struct Message
+    {
+        QString text;
+        qint64 expiresAt;
+    };
+
+    QWidget *viewport;
+    QElapsedTimer clock;
+    QTimer expiryTimer;
+    std::deque<Message> messages;
+};
+
 MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState) :
     QMainWindow(parent),
     ui(new Ui::MainWindow)
@@ -94,6 +227,8 @@ MainWindow::MainWindow(QWidget *parent, const QJsonObject &windowSessionState) :
 
     graphicsView = new QVGraphicsView(this);
     centralWidget()->layout()->addWidget(graphicsView);
+
+    statusMessageOverlay = new StatusMessageOverlay(graphicsView->viewport());
 
     titlebarBubble = new TitlebarBubble(graphicsView);
     titlebarBubble->move(12, 4);
@@ -1184,6 +1319,11 @@ void MainWindow::reloadFile()
 bool MainWindow::canRunCustomCommand() const
 {
     return getIsPixmapLoaded() && !getCurrentFileDetails().fileInfo.filePath().isEmpty();
+}
+
+void MainWindow::showStatusMessage(const QString &message)
+{
+    statusMessageOverlay->appendMessage(message);
 }
 
 void MainWindow::runCustomCommand(const CustomCommand &command)
