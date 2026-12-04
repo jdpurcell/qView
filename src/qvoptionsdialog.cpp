@@ -25,6 +25,16 @@
 namespace
 {
 QSyntaxHighlighter *createScriptHighlighter(QPlainTextEdit *editor);
+
+void restoreDialogSize(QDialog &dialog, const QSize &savedSize)
+{
+    if (savedSize.isEmpty())
+        return;
+
+    const auto *parent = dialog.parentWidget();
+    const auto *screen = parent ? parent->screen() : dialog.screen();
+    dialog.resize(screen ? savedSize.boundedTo(screen->availableGeometry().size()) : savedSize);
+}
 }
 
 QVOptionsDialog::QVOptionsDialog(QWidget *parent) :
@@ -72,6 +82,7 @@ QVOptionsDialog::QVOptionsDialog(QWidget *parent) :
         setWindowTitle(tr("Preferences"));
 #else
     setWindowModality(Qt::WindowModal);
+    restoreDialogSize(*this, settings.value("optionssize").toSize());
 #endif
 
     // Platform specific settings
@@ -109,9 +120,12 @@ QVOptionsDialog::~QVOptionsDialog()
 
 void QVOptionsDialog::done(int r)
 {
-    // Save window geometry
     QSettings settings;
+#ifdef Q_OS_MACOS
     settings.setValue("optionsgeometry", saveGeometry());
+#else
+    settings.setValue("optionssize", size());
+#endif
     settings.setValue("optionstab", ui->categoryList->currentRow());
 
     QDialog::done(r);
@@ -1092,6 +1106,7 @@ void QVOptionsDialog::editCommand(int row)
         const bool isScriptText = currentProgram == CustomCommand::scriptTextProgram;
         const bool isScriptFile = currentProgram == CustomCommand::scriptFileProgram;
         const bool isScript = isScriptText || isScriptFile;
+        arguments->setLineWrapMode(isScriptText ? QPlainTextEdit::NoWrap : QPlainTextEdit::WidgetWidth);
         argumentsBox->setTitle(isScriptText ? tr("Script") : isScriptFile ? tr("Script File") : tr("Arguments"));
         insertPlaceholder->setEnabled(!isScript);
         auto *highlightedDocument = isScriptText ? arguments->document() : nullptr;
@@ -1144,8 +1159,12 @@ void QVOptionsDialog::editCommand(int row)
     connect(program, &QLineEdit::textChanged, &dialog, validate);
     validate();
     dialog.resize(550, dialog.minimumSizeHint().height());
+    QSettings settings;
+    restoreDialogSize(dialog, settings.value("commandeditorsize").toSize());
 
-    if (dialog.exec() != QDialog::Accepted)
+    const auto result = dialog.exec();
+    settings.setValue("commandeditorsize", dialog.size());
+    if (result != QDialog::Accepted)
         return;
 
     command.name = name->text().trimmed();

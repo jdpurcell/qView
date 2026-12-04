@@ -1249,16 +1249,21 @@ if getSetting("sortdescending") and getSetting("calculatedzoommode") = 1
     end
 end
 )script").trimmed();
+    QSize commandEditorSize;
     QTimer::singleShot(0, &settings, [&] {
         auto *editor = settings.findChild<QDialog *>();
         QVERIFY(editor);
         auto closeEditor = qScopeGuard([editor] { editor->reject(); });
+        editor->resize(editor->width() + 50, editor->height() + 50);
+        commandEditorSize = editor->size();
         const auto fields = editor->findChildren<QLineEdit *>();
         QCOMPARE(fields.size(), 3);
         auto *arguments = editor->findChild<QPlainTextEdit *>();
         QVERIFY(arguments);
         fields[0]->setText("Script");
+        QCOMPARE(arguments->lineWrapMode(), QPlainTextEdit::WidgetWidth);
         fields[1]->setText(CustomCommand::scriptTextProgram);
+        QCOMPARE(arguments->lineWrapMode(), QPlainTextEdit::NoWrap);
         QVERIFY(arguments->toPlainText().isEmpty());
 
         arguments->insertPlainText(firstLine);
@@ -1356,6 +1361,7 @@ end
         auto *editor = settings.findChild<QDialog *>();
         QVERIFY(editor);
         const auto closeEditor = qScopeGuard([editor] { editor->reject(); });
+        QCOMPARE(editor->size(), commandEditorSize);
         const auto fields = editor->findChildren<QLineEdit *>();
         QCOMPARE(fields.size(), 3);
         auto *arguments = editor->findChild<QPlainTextEdit *>();
@@ -1375,6 +1381,7 @@ end
         });
         (*browse)->click();
         QCOMPARE(fields[1]->text(), QString(CustomCommand::scriptFileProgram));
+        QCOMPARE(arguments->lineWrapMode(), QPlainTextEdit::WidgetWidth);
         QCOMPARE(arguments->toPlainText(), QDir::toNativeSeparators(script.fileName()));
         selectedScriptFile = true;
     });
