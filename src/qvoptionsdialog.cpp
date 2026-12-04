@@ -26,6 +26,8 @@ namespace
 {
 QSyntaxHighlighter *createScriptHighlighter(QPlainTextEdit *editor);
 
+QTableWidget *createCommandsTable(QWidget *parent);
+
 void restoreDialogSize(QDialog &dialog, const QSize &savedSize)
 {
     if (savedSize.isEmpty())
@@ -915,10 +917,10 @@ void QVOptionsDialog::setupCommandsPage()
 {
     auto *page = new QWidget(ui->stackedWidget);
     auto *layout = new QVBoxLayout(page);
-    commandsTable = new QTableWidget(0, 4, page);
+    commandsTable = createCommandsTable(page);
     commandsTable->setHorizontalHeaderLabels({tr("Name"), tr("Program"), tr("Arguments"), tr("Shortcuts")});
     commandsTable->verticalHeader()->hide();
-    commandsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    commandsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     commandsTable->setSelectionMode(QAbstractItemView::SingleSelection);
     commandsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     commandsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -1229,6 +1231,32 @@ QString QVOptionsDialog::findShortcutConflict(const QKeySequence &sequence, int 
 
 namespace
 {
+class CommandsTable : public QTableWidget
+{
+public:
+    using QTableWidget::QTableWidget;
+
+protected:
+    void showEvent(QShowEvent *event) override
+    {
+        QTableWidget::showEvent(event);
+        if (!columnsInitialized)
+        {
+            // Size to the visible viewport once, keeping the interactive resize mode.
+            horizontalHeader()->resizeSections(QHeaderView::Stretch);
+            columnsInitialized = true;
+        }
+    }
+
+private:
+    bool columnsInitialized = false;
+};
+
+QTableWidget *createCommandsTable(QWidget *parent)
+{
+    return new CommandsTable(0, 4, parent);
+}
+
 class ScriptHighlighter : public QSyntaxHighlighter
 {
 public:
