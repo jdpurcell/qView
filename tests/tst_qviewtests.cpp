@@ -1,3 +1,4 @@
+#include <limits>
 #include <QtTest>
 #include <QFile>
 #include <QFileDialog>
@@ -69,6 +70,8 @@ private slots:
     void testRecursiveExpressionDepth();
     void testErrors_data();
     void testErrors();
+    void testHostRegistration();
+    void testHostCollections();
     void testCustomCommand();
 };
 
@@ -1063,8 +1066,8 @@ descend(256)
 return
 show("unreachable")
 )script").replace('\n', "\r\n"), {
-        {"show", {"message"}, [&messages](const QVariantList &args, QString &) -> QVariant {
-            messages.append(args.front().toString());
+        {"show", {"message"}, [&messages](const QList<SimpScript::Value> &args, QString &) -> SimpScript::Value {
+            messages.append(args.front().toScalar().toString());
             return {};
         }}
     });
@@ -1090,7 +1093,7 @@ end
 )script");
     int visits = 0;
     const QList<SimpScript::HostFunction> hosts = {
-        {"visit", {}, [&visits](const QVariantList &, QString &) -> QVariant {
+        {"visit", {}, [&visits](const QList<SimpScript::Value> &, QString &) -> SimpScript::Value {
             ++visits;
             return {};
         }}
@@ -1180,14 +1183,194 @@ void SimpScriptTests::testErrors()
     QFETCH(int, visits);
     int actualVisits = 0;
     const auto error = SimpScript::run(source, {
-        {"visit", {}, [&actualVisits](const QVariantList &, QString &) -> QVariant {
+        {"visit", {}, [&actualVisits](const QList<SimpScript::Value> &, QString &) -> SimpScript::Value {
             ++actualVisits;
             return {};
         }},
-        {"window.ping", {}, [](const QVariantList &, QString &) -> QVariant { return {}; }}
+        {"window.ping", {}, [](const QList<SimpScript::Value> &, QString &) -> SimpScript::Value { return {}; }}
     });
     QVERIFY2(error.startsWith("Line ") && error.contains(diagnostic), qPrintable(error));
     QCOMPARE(actualVisits, visits);
+}
+
+void SimpScriptTests::testHostRegistration()
+{
+    using namespace SimpScript;
+    const auto callback = [](const QList<Value> &, QString &) -> Value { return {}; };
+    const auto missing = run("return", {{"host.inspect", {}, {}}});
+    QVERIFY2(missing.contains("Host function 'host.inspect' has no callback"), qPrintable(missing));
+    const auto invalid = run("return", {{"host.inspect", {"if"}, callback}});
+    QVERIFY2(invalid.contains("Invalid parameter name 'if'"), qPrintable(invalid));
+    const auto duplicate = run("return", {{"host.inspect", {"value", "value"}, callback}});
+    QVERIFY2(duplicate.contains("Duplicate parameter name 'value'"), qPrintable(duplicate));
+}
+
+void SimpScriptTests::testHostCollections()
+{
+    using namespace SimpScript;
+    QStringList events;
+    Value savedFunction;
+    double stored = 6;
+    int nextCalls = 0;
+    int cursorReleases = 0;
+    const auto description = std::make_shared<const CollectionDescription>(CollectionDescription{
+        {
+            [&](const Collection *, const Value &, QString &) {
+                events.append("get");
+                return Value::number(stored);
+            },
+            [&](const Collection *, const Value &, const Value &value, QString &) {
+                events.append("set");
+                stored = *value.getIf<double>();
+            },
+            {}
+        },
+        {{QStringLiteral("@count"), {
+            [](const Collection *, const Value &, QString &) { return Value::number(2); }, {}, {}
+        }}},
+        [&](const Collection &, QString &) -> Enumerator {
+            auto release = std::shared_ptr<int>(&cursorReleases, [](int *count) { ++*count; });
+            return [&, release, position = 0](QString &) mutable -> std::optional<Value> {
+                ++nextCalls;
+                switch (position++)
+                {
+                case 0: return Value::number(1);
+                case 1: return Value::string(QStringLiteral("last"));
+                default: return {};
+                }
+            };
+        }
+    });
+    const auto collection = std::make_shared<const Collection>(Collection{description, {}});
+    const auto otherDescription = std::make_shared<const CollectionDescription>(*description);
+    const auto wrongCollection = std::make_shared<const Collection>(Collection{otherDescription, {}});
+    const QList<HostProperty> properties{
+        {"app.@items", {
+            [&](const Collection *, const Value &, QString &) -> Value {
+                events.append("receiver");
+                return Value::collection(collection);
+            }, {}, description
+        }},
+        {"app.items.@total", {
+            [](const Collection *, const Value &, QString &) { return Value::number(2); }, {}, {}
+        }},
+        {"app.@wrong", {
+            [&](const Collection *, const Value &, QString &) -> Value {
+                return Value::collection(wrongCollection);
+            }, {}, description
+        }},
+        {"app.@missing", {
+            [](const Collection *, const Value &, QString &) -> Value {
+                return Value::collection({});
+            }, {}, description
+        }}
+    };
+    const QList<HostFunction> functions{
+        {"app.items.key", {}, [&](const QList<SimpScript::Value> &, QString &) -> SimpScript::Value {
+            events.append("key");
+            return Value::number(0);
+        }, true},
+        {"factor", {}, [&](const QList<SimpScript::Value> &, QString &) -> SimpScript::Value {
+            events.append("rhs");
+            stored = 100;
+            return Value::number(3);
+        }, true},
+        {"relay", {"value"}, [](const QList<Value> &values, QString &) {
+            return values.front();
+        }, true},
+        {"require", {"value"}, [](const QList<SimpScript::Value> &values, QString &error) -> SimpScript::Value {
+            if (!values.front().getIf<bool>() || !*values.front().getIf<bool>())
+                error = "Assertion failed.";
+            return {};
+        }},
+        {"app.items.get", {}, [&](const QList<Value> &, QString &) -> Value {
+            return Value::collection(collection);
+        }, true, description},
+        {"nonFinite", {}, [](const QList<Value> &, QString &) {
+            return Value::number(std::numeric_limits<double>::infinity());
+        }, true},
+        {"isNumberNull", {"value"}, [](const QList<Value> &values, QString &) {
+            return Value::boolean(values.front().isNull() && values.front().type() == Type::Number);
+        }, true},
+        {"saveFunction", {"value"}, [&](const QList<Value> &values, QString &) -> Value {
+            savedFunction = values.front();
+            return {};
+        }},
+        {"savedFunction", {}, [&](const QList<Value> &, QString &) {
+            return savedFunction;
+        }, true}
+    };
+    const auto runScript = [&](const QString &source) { return SimpScript::run(source, functions, properties); };
+
+    auto error = runScript(R"script(
+(app.@items)[app.items.key()] *= factor()
+require(app.items.@total = (app.items.get()).@count)
+var alias = relay(app.@items)
+require(alias = app.@items)
+require(app.@missing = null)
+var same = relay(require)
+same(true)
+var n = 30
+n /= 3
+n %= 4
+require(n = 2)
+require(isNumberNull(relay(nonFinite())))
+require(isNumberNull(1 / 0))
+)script");
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(stored, 18.0);
+    QCOMPARE(events.mid(0, 4), (QStringList{"receiver", "key", "get", "rhs"}));
+    QCOMPARE(events.at(4), QString("set"));
+    QCOMPARE(events.size(), 7);
+
+    events.clear();
+    error = runScript("app.items.key()\nif false\n(app.items.get()).@count = 2\nend");
+    QVERIFY2(error.contains("requires a setter"), qPrintable(error));
+    QVERIFY(events.isEmpty());
+    error = runScript("var items = app.@items\nif false\nitems.@unknown = 2\nend");
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    error = runScript("var items = app.@items\nitems.@unknown = factor()");
+    QVERIFY2(error.contains("Unknown collection property"), qPrintable(error));
+    QVERIFY(!events.contains("rhs"));
+    error = runScript("var item = app.@wrong[app.items.key()]");
+    QVERIFY2(error.contains("different description"), qPrintable(error));
+    QVERIFY(!events.contains("key"));
+    error = runScript("var n = relay(app.@missing) ?? 4");
+    QVERIFY2(error.contains("Incompatible types"), qPrintable(error));
+    error = runScript("(app.@items[0]) = 4");
+    QVERIFY2(error.contains("assignment target"), qPrintable(error));
+
+    error = runScript(R"script(
+var count = 0
+foreach item in app.@items
+    foreach inner in app.@items
+        require(inner = 1)
+        break
+    end
+    count += 1
+    if count = 1
+        require(item = 1)
+        continue
+    end
+    require(item = "last")
+end
+require(count = 2)
+)script");
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(nextCalls, 5);
+    QCOMPARE(cursorReleases, 3);
+
+    error = runScript("function first()\nforeach item in app.@items\nreturn item\nend\nreturn null\nend\nrequire(first() = 1)");
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(nextCalls, 6);
+    QCOMPARE(cursorReleases, 4);
+
+    error = runScript("saveFunction(require)");
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    events.clear();
+    error = runScript("savedFunction()(factor())");
+    QVERIFY2(error.contains("function reference from this execution"), qPrintable(error));
+    QVERIFY(events.isEmpty());
 }
 
 void SimpScriptTests::testCustomCommand()
@@ -1227,21 +1410,21 @@ void SimpScriptTests::testCustomCommand()
     const auto messagePrefix = QStringLiteral("<b>%FilePath%</b>\u00a0ok");
     const auto firstLine = QStringLiteral("var text = \"%1\"").arg(messagePrefix);
     const auto lastLines = QStringLiteral(R"script(
-var mode = window.getSetting("sortmode")
-window.setSetting("sortmode", (mode + 1) % 6)
-window.setSetting("sortdescending", false)
-window.setSetting("stickyzoom", true)
-app.setSetting("sortdescending", true)
-app.setSetting("calculatedzoommode", 2)
-app.setSetting("calculatedzoommode", 1)
-app.setSetting("slideshowtimer", 3.5)
-app.setSetting("customtitlebartext", "0")
-var getSetting = app.getSetting
-if getSetting("sortdescending") and getSetting("calculatedzoommode") = 1
-... and window.getSetting("sortmode") = 4 and not window.getSetting("sortdescending")
-... and window.getSetting("stickyzoom")
-... and getSetting("slideshowtimer") = 3.5 and getSetting("customtitlebartext") = "0"
-    var details = convert.toString(getSetting("calculatedzoommode")) + " " + convert.toString(1.2345678901234567)
+var mode = window.@sortMode
+window.@sortMode = (mode + 1) % 6
+window.@sortDescending = false
+window.@stickyZoom = true
+app.@settings["sortdescending"] = true
+app.@settings["calculatedzoommode"] = 2
+app.@settings["calculatedzoommode"] = 1
+app.@settings["slideshowtimer"] = 3.5
+app.@settings["customtitlebartext"] = "0"
+var settings = app.@settings
+if settings["sortdescending"] and settings["calculatedzoommode"] = 1
+... and window.@sortMode = 4 and not window.@sortDescending
+... and window.@stickyZoom
+... and settings["slideshowtimer"] = 3.5 and settings["customtitlebartext"] = "0"
+    var details = convert.toString(settings["calculatedzoommode"]) + " " + convert.toString(1.2345678901234567)
     ... + " " + convert.toString(true) + " " + convert.toString(false)
     ... + " " + convert.toString(null) + " " + convert.toString(1 / 0)
     if convert.toString(text) = text and details = "1 1.2345678901234567 true false null null"
@@ -1326,9 +1509,9 @@ end
     QTRY_VERIFY(overlay->isHidden());
     window->runCustomCommand({
         "Script", CustomCommand::scriptTextProgram,
-        "app.setSetting(\"customtitlebartext\", \"discard this\")\n"
+        "app.@settings[\"customtitlebartext\"] = \"discard this\"\n"
         "window.showMessage(\"About to set the sort mode\")\n"
-        "window.setSetting(\"stickyzoom\", false)\nwindow.setSetting(\"sortmode\", 99)",
+        "window.@stickyZoom = false\nwindow.@sortMode = 99",
         {}, false
     });
     QVERIFY(overlay->isVisible());
@@ -1350,7 +1533,7 @@ end
         script.close();
         return written;
     };
-    QVERIFY(writeScript(QByteArray("\xEF\xBB\xBF") + "app.setSetting(\"customtitlebartext\", \"from file\")"));
+    QVERIFY(writeScript(QByteArray("\xEF\xBB\xBF") + "app.@settings[\"customtitlebartext\"] = \"from file\""));
     const bool nativeDialogsDisabled = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     const auto restoreNativeDialogs = qScopeGuard([nativeDialogsDisabled] {
@@ -1392,16 +1575,27 @@ end
     window->runCustomCommand(fileCommand);
     QCOMPARE(persisted.value("options/customtitlebartext").toString(), QString("from file"));
 
-    QVERIFY(writeScript(QStringLiteral("app.setSetting(\"customtitlebartext\", \"caf\u00e9\")").toUtf8()));
+    QVERIFY(writeScript(QStringLiteral("app.@settings[\"customtitlebartext\"] = \"caf\u00e9\"").toUtf8()));
     window->runCustomCommand(fileCommand);
     QCOMPARE(persisted.value("options/customtitlebartext").toString(), QStringLiteral("caf\u00e9"));
 
     QVERIFY(writeScript(QByteArray("\xc3", 1)));
     window->runCustomCommand(fileCommand);
-    auto *encodingError = window->findChild<QMessageBox *>();
+    QPointer<QMessageBox> encodingError = window->findChild<QMessageBox *>();
     QVERIFY(encodingError);
     QVERIFY(encodingError->text().contains("not valid UTF-8"));
     encodingError->accept();
+    QTRY_VERIFY(encodingError.isNull());
+
+    window->runCustomCommand({
+        "Script", CustomCommand::scriptTextProgram, "var mode = app.getSetting(\"sortmode\")", {}, false
+    });
+    auto *migrationError = window->findChild<QMessageBox *>();
+    QVERIFY(migrationError);
+    const auto closeMigrationError = qScopeGuard([migrationError] { migrationError->accept(); });
+    QVERIFY(migrationError->text().contains("was removed"));
+    QVERIFY(migrationError->text().contains("app.@settings"));
+    QVERIFY(migrationError->text().contains("href=\"https://github.com/jdpurcell/qView/blob/master/docs/CustomCommands.md\""));
 }
 
 int main(int argc, char *argv[])

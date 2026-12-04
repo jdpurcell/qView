@@ -15,6 +15,7 @@
 
 namespace SimpScript
 {
+class FunctionReference {};
 namespace
 {
 struct Location
@@ -36,11 +37,12 @@ struct Diagnostic
 
 enum class TokenKind
 {
-    Eof, Newline, Identifier, Number, String,
-    And, Break, Continue, Else, End, False, For, Function, Global, If,
+    Eof, Newline, Identifier, Property, Number, String,
+    And, Break, Continue, Else, End, False, For, Foreach, Function, Global, If, In,
     Not, Null, Or, Return, Step, Then, True, Var, When, While,
     Open, Close, Comma, Colon, Dot, Plus, Minus, Multiply, Divide, Remainder,
-    Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, Coalesce, AddAssign, SubtractAssign
+    Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, Coalesce, AddAssign, SubtractAssign, MultiplyAssign, DivideAssign, RemainderAssign,
+    OpenIndex, CloseIndex
 };
 
 using K = TokenKind;
@@ -74,7 +76,7 @@ bool isHorizontalSpace(QChar c)
 
 const QHash<QString, K> keywords = {
     {"and", K::And}, {"break", K::Break}, {"continue", K::Continue}, {"else", K::Else},
-    {"end", K::End}, {"false", K::False}, {"for", K::For}, {"function", K::Function},
+    {"end", K::End}, {"false", K::False}, {"for", K::For}, {"foreach", K::Foreach}, {"in", K::In}, {"function", K::Function},
     {"global", K::Global}, {"if", K::If}, {"not", K::Not}, {"null", K::Null},
     {"or", K::Or}, {"return", K::Return}, {"step", K::Step}, {"then", K::Then},
     {"true", K::True}, {"var", K::Var}, {"when", K::When}, {"while", K::While}
@@ -88,11 +90,11 @@ bool isIdentifier(const QString &name)
 std::vector<Token> lex(QString source)
 {
     static const QHash<QString, K> punctuation = {
-        {"(", K::Open}, {")", K::Close}, {",", K::Comma}, {":", K::Colon}, {".", K::Dot},
+        {"[", K::OpenIndex}, {"]", K::CloseIndex}, {"(", K::Open}, {")", K::Close}, {",", K::Comma}, {":", K::Colon}, {".", K::Dot},
         {"+", K::Plus}, {"-", K::Minus}, {"*", K::Multiply}, {"/", K::Divide}, {"%", K::Remainder},
         {"=", K::Equal}, {"!=", K::NotEqual}, {"<", K::Less}, {"<=", K::LessEqual},
         {">", K::Greater}, {">=", K::GreaterEqual}, {"??", K::Coalesce},
-        {"+=", K::AddAssign}, {"-=", K::SubtractAssign}
+        {"+=", K::AddAssign}, {"-=", K::SubtractAssign}, {"*=", K::MultiplyAssign}, {"/=", K::DivideAssign}, {"%=", K::RemainderAssign}
     };
     if (source.startsWith(QChar::ByteOrderMark))
         source.remove(0, 1);
@@ -141,6 +143,17 @@ std::vector<Token> lex(QString source)
                     ++offset;
                 const auto word = line.mid(start, offset - start);
                 tokens.push_back({keywords.value(word, K::Identifier), location, word});
+            }
+            else if (first == '@')
+            {
+                if (!isIdentifierStart(character(offset)))
+                    fail(location, "Expected a property identifier after '@'.");
+                while (isIdentifierPart(character(offset)))
+                    ++offset;
+                const auto name = line.mid(start + 1, offset - start - 1);
+                if (!isIdentifier(name))
+                    fail(location, "A property name cannot be a reserved word.");
+                tokens.push_back({K::Property, location, '@' + name});
             }
             else if (isDigit(first))
             {
@@ -241,24 +254,7 @@ std::vector<Token> lex(QString source)
 }
 
 struct Function;
-enum class Type { Untyped, Number, String, Boolean, Function };
 
-struct Value
-{
-    Type type = Type::Untyped;
-    std::variant<std::monostate, double, QString, bool, const Function *> data;
-
-    bool isNull() const { return std::holds_alternative<std::monostate>(data); }
-
-    static Value number(double value)
-    {
-        if (!std::isfinite(value))
-            return {Type::Number, {}};
-        return {Type::Number, value};
-    }
-
-    static Value boolean(bool value) { return {Type::Boolean, value}; }
-};
 
 double hexadecimalNumber(const QString &text)
 {
@@ -298,16 +294,19 @@ struct Binding
     int slot = -1;
     bool global = false;
     const Function *function = nullptr;
+    const HostProperty *property = nullptr;
 };
 
 struct Expression
 {
-    enum class Kind { Literal, Name, Unary, Binary, When, Call };
+    enum class Kind { Literal, Name, Unary, Binary, When, Call, Index, Property };
 
     Kind kind;
     Token token;
     Value value;
     bool qualified = false;
+    bool grouped = false;
+    Description description;
     Binding binding;
     std::vector<std::unique_ptr<Expression>> children;
     std::vector<Token> labels;
@@ -350,7 +349,7 @@ struct Statement
     Token token;
     Token name{K::Identifier, {}};
     Binding binding;
-    bool qualified = false;
+    Expr target;
     Expr expression;
     Expr condition;
     Expr step;
@@ -377,10 +376,23 @@ int precedence(K kind)
     }
 }
 
+std::optional<K> compoundOperator(K kind)
+{
+    switch (kind)
+    {
+    case K::AddAssign: return K::Plus;
+    case K::SubtractAssign: return K::Minus;
+    case K::MultiplyAssign: return K::Multiply;
+    case K::DivideAssign: return K::Divide;
+    case K::RemainderAssign: return K::Remainder;
+    default: return {};
+    }
+}
+
 class Parser
 {
 public:
-    explicit Parser(const std::vector<Token> &tokens) : tokens(tokens) {}
+    Parser(const std::vector<Token> &tokens, const QSet<QString> &roots) : tokens(tokens), roots(roots) {}
 
     Block parse()
     {
@@ -478,6 +490,17 @@ private:
             result.body = block();
             expect(K::End, "Expected 'end' after loop.");
             break;
+        case K::Foreach:
+        {
+            take();
+            result.name = expect(K::Identifier, "Expected a loop variable name.");
+            expect(K::In, "Expected 'in' in collection loop.");
+            result.expression = expression();
+            newline();
+            result.body = block();
+            expect(K::End, "Expected 'end' after loop.");
+            break;
+        }
         case K::While:
             take();
             result.condition = expression();
@@ -503,25 +526,20 @@ private:
             break;
         default:
         {
-            const bool qualified = peek().kind == K::Global && peek(1).kind == K::Dot && peek(2).kind == K::Identifier;
-            const auto op = peek(qualified ? 3 : 1).kind;
-            if ((qualified || peek().kind == K::Identifier) && (op == K::Equal || op == K::AddAssign || op == K::SubtractAssign))
+            auto left = postfix();
+            if (peek().kind == K::Equal || compoundOperator(peek().kind))
             {
-                if (qualified)
-                {
-                    take();
-                    take();
-                }
-                result.qualified = qualified;
-                result.name = take();
+                if (left->grouped || (left->kind != E::Name && left->kind != E::Index && left->kind != E::Property))
+                    fail(left->token.location, "Expected an assignment target.");
+                result.target = std::move(left);
                 result.token = take();
                 result.expression = expression();
             }
             else
             {
-                result.expression = expression();
-                if (result.expression->kind != E::Call)
+                if (left->kind != E::Call)
                     fail(result.token.location, "Expected a statement or standalone function call.");
+                result.expression = std::move(left);
             }
             break;
         }
@@ -580,8 +598,26 @@ private:
     Expr postfix()
     {
         auto result = primary();
-        while (peek().kind == K::Open)
+        while (true)
         {
+            if (peek().kind == K::OpenIndex)
+            {
+                auto index = std::make_unique<Expression>(E::Index, take());
+                index->append(std::move(result));
+                index->append(expression());
+                expect(K::CloseIndex, "Expected ']' after index.");
+                result = std::move(index);
+                continue;
+            }
+            if (match(K::Dot))
+            {
+                auto property = std::make_unique<Expression>(E::Property, expect(K::Property, "Expected a collection property."));
+                property->append(std::move(result));
+                result = std::move(property);
+                continue;
+            }
+            if (peek().kind != K::Open)
+                break;
             auto call = std::make_unique<Expression>(E::Call, take());
             call->append(std::move(result));
             if (peek().kind != K::Close)
@@ -613,6 +649,7 @@ private:
         {
             auto result = expression();
             expect(K::Close, "Expected ')' after expression.");
+            result->grouped = true;
             return result;
         }
         case K::Global:
@@ -623,10 +660,17 @@ private:
             return result;
         }
         case K::Identifier:
-            if (match(K::Dot))
+            if (roots.contains(token.text) || (peek().kind == K::Dot && peek(1).kind == K::Identifier))
             {
-                const auto member = expect(K::Identifier, "Expected a host namespace member.");
-                token.text += '.' + member.text;
+                while (match(K::Dot))
+                {
+                    if (peek().kind == K::Property)
+                    {
+                        token.text += '.' + take().text;
+                        break;
+                    }
+                    token.text += '.' + expect(K::Identifier, "Expected a host namespace member.").text;
+                }
             }
             return std::make_unique<Expression>(E::Name, token);
         case K::Number:
@@ -640,7 +684,7 @@ private:
                 result->value = Value::number(token.text.startsWith("0x", Qt::CaseInsensitive)
                     ? hexadecimalNumber(token.text) : token.text.toDouble());
             else if (token.kind == K::String)
-                result->value = {Type::String, token.text};
+                result->value = Value::string(token.text);
             else if (token.kind != K::Null)
                 result->value = Value::boolean(token.kind == K::True);
             return result;
@@ -651,6 +695,7 @@ private:
     }
 
     const std::vector<Token> &tokens;
+    const QSet<QString> &roots;
     size_t position = 0;
     int blockDepth = 0;
     int expressionDepth = 0;
@@ -673,24 +718,56 @@ void checkCall(const Expression &call, const Function &function, bool needsValue
         fail(location, QString("'%1' does not return a value.").arg(function.name.text));
 }
 
+const Accessors &collectionAccess(const CollectionDescription &description, const Expression &expression)
+{
+    if (expression.kind == E::Index)
+        return description.index;
+    const auto property = description.properties.constFind(expression.token.text);
+    if (property == description.properties.cend())
+        fail(expression.token.location, QString("Unknown collection property '%1'.").arg(expression.token.text));
+    return *property;
+}
+
+void checkAccess(const Accessors &accessors, Location location, bool reads, bool writes)
+{
+    if (reads && !accessors.get)
+        fail(location, "This access requires a getter.");
+    if (writes && !accessors.set)
+        fail(location, "This access requires a setter.");
+}
+
 class Validator
 {
 public:
-    void validate(Block &script, const std::vector<Function> &hosts)
+    explicit Validator(const std::function<QString(const QString &)> &unknownBindingDiagnostic)
+        : unknownBindingDiagnostic(unknownBindingDiagnostic) {}
+
+    void validate(Block &script, const std::vector<Function> &hosts, const QList<HostProperty> &properties)
     {
         scopes.emplace_back();
         for (const auto &host : hosts)
         {
-            const auto parts = host.name.text.split('.');
-            if (parts.size() > 2 || !std::all_of(parts.cbegin(), parts.cend(), isIdentifier))
-                fail({}, QString("Invalid host binding name '%1'.").arg(host.name.text));
-            if (parts.size() == 2)
+            registerName(host.name.text, false);
+            if (!host.host->invoke)
+                fail({}, QString("Host function '%1' has no callback.").arg(host.name.text));
+
+            QSet<QString> parameterNames;
+            for (const auto &parameter : host.parameters)
             {
-                namespaceRoots.insert(parts.front());
-                if (qualifiedHosts.contains(host.name.text))
-                    fail({}, QString("Duplicate host binding '%1'.").arg(host.name.text));
-                qualifiedHosts.insert(host.name.text, &host);
+                const auto &name = parameter.name.text;
+                if (!isIdentifier(name))
+                    fail({}, QString("Invalid parameter name '%1' in host function '%2'.").arg(name, host.name.text));
+                if (parameterNames.contains(name))
+                    fail({}, QString("Duplicate parameter name '%1' in host function '%2'.").arg(name, host.name.text));
+                parameterNames.insert(name);
             }
+            if (host.name.text.contains('.'))
+                qualifiedHosts.insert(host.name.text, {-1, false, &host});
+        }
+        for (const auto &property : properties)
+        {
+            registerName(property.name, true);
+            qualifiedHosts.insert(property.name, {-1, false, nullptr, &property});
         }
         for (const auto &host : hosts)
         {
@@ -712,6 +789,25 @@ public:
     }
 
 private:
+    void registerName(const QString &name, bool property)
+    {
+        auto parts = name.split('.');
+        if (property)
+        {
+            if (parts.size() < 2 || !parts.back().startsWith('@'))
+                fail({}, QString("Invalid host binding name '%1'.").arg(name));
+            parts.back().remove(0, 1);
+        }
+        if (!std::all_of(parts.cbegin(), parts.cend(), isIdentifier))
+            fail({}, QString("Invalid host binding name '%1'.").arg(name));
+        const auto canonical = parts.join('.');
+        if (registeredNames.contains(canonical))
+            fail({}, QString("Duplicate host binding '%1'.").arg(name));
+        registeredNames.insert(canonical);
+        if (parts.size() > 1)
+            namespaceRoots.insert(parts.front());
+    }
+
     struct Symbol
     {
         Binding binding;
@@ -771,8 +867,15 @@ private:
 
         if (name.text.contains('.'))
         {
-            if (const auto *host = qualifiedHosts.value(name.text))
-                return {-1, false, host};
+            const auto host = qualifiedHosts.constFind(name.text);
+            if (host != qualifiedHosts.cend())
+                return *host;
+            if (unknownBindingDiagnostic)
+            {
+                const auto message = unknownBindingDiagnostic(name.text);
+                if (!message.isEmpty())
+                    fail(name.location, message);
+            }
             fail(name.location, QString("Unknown host binding '%1'.").arg(name.text));
         }
         if (namespaceRoots.contains(name.text))
@@ -782,7 +885,7 @@ private:
         fail(name.location, QString("'%1' is not declared here.").arg(name.text));
     }
 
-    void validateExpression(Expression &expression, bool needsValue = true)
+    void validateExpression(Expression &expression, bool needsValue = true, bool writes = false, bool reads = true)
     {
         if (expression.kind == E::Name)
             expression.binding = resolve(expression.token, expression.qualified);
@@ -790,12 +893,34 @@ private:
         for (auto &child : expression.children)
             validateExpression(*child);
 
+        const Accessors *accessors = nullptr;
         if (expression.kind == E::Call)
         {
             const auto &target = *expression.children.front();
             if (target.kind == E::Name && target.binding.function)
-                checkCall(expression, *target.binding.function, needsValue);
+            {
+                const auto &function = *target.binding.function;
+                checkCall(expression, function, needsValue);
+                if (function.host)
+                    expression.description = function.host->resultDescription;
+            }
         }
+        else if (expression.binding.property)
+            accessors = &expression.binding.property->accessors;
+        else if (expression.kind == E::Index || expression.kind == E::Property)
+        {
+            if (const auto &description = expression.children.front()->description)
+                accessors = &collectionAccess(*description, expression);
+        }
+
+        if (accessors)
+        {
+            checkAccess(*accessors, expression.token.location, reads, writes);
+            if (reads)
+                expression.description = accessors->resultDescription;
+        }
+        if (writes && expression.binding.function)
+            fail(expression.token.location, "Cannot assign to a function declaration.");
     }
 
     void validateBlock(Block &block, Function *declaration = nullptr)
@@ -839,9 +964,10 @@ private:
         case K::Equal:
         case K::AddAssign:
         case K::SubtractAssign:
-            statement.binding = resolve(statement.name, statement.qualified);
-            if (statement.binding.function)
-                fail(statement.name.location, "Cannot assign to a function declaration.");
+        case K::MultiplyAssign:
+        case K::DivideAssign:
+        case K::RemainderAssign:
+            validateExpression(*statement.target, true, true, statement.token.kind != K::Equal);
             validateExpression(*statement.expression);
             return;
         case K::Return:
@@ -866,6 +992,7 @@ private:
             }
             return;
         case K::For:
+        case K::Foreach:
         case K::While:
         {
             QScopedValueRollback<int> depth(loopDepth, loopDepth + 1);
@@ -876,7 +1003,14 @@ private:
                 statement.binding = {nextSlot++};
                 declare(statement.name, statement.binding);
             }
-            validateExpression(*statement.condition);
+            if (statement.token.kind == K::Foreach)
+            {
+                const auto &description = statement.expression->description;
+                if (description && !description->enumerate)
+                    fail(statement.expression->token.location, "Collection does not support enumeration.");
+            }
+            else
+                validateExpression(*statement.condition);
             if (statement.step)
                 validateExpression(*statement.step);
             validateBlock(statement.body);
@@ -895,10 +1029,12 @@ private:
         }
     }
 
+    const std::function<QString(const QString &)> &unknownBindingDiagnostic;
     std::vector<QHash<QString, Symbol>> scopes;
     QHash<QString, Binding> globals;
     QSet<QString> namespaceRoots;
-    QHash<QString, const Function *> qualifiedHosts;
+    QSet<QString> registeredNames;
+    QHash<QString, Binding> qualifiedHosts;
     const Function *function = nullptr;
     int loopDepth = 0;
     int nextSlot = 0;
@@ -906,25 +1042,25 @@ private:
 
 Value replaceValue(const Value &previous, Value incoming, Location location)
 {
-    if (previous.type == Type::Untyped)
+    if (previous.type() == Type::Untyped)
         return incoming;
-    if (incoming.type == Type::Untyped)
-        incoming.type = previous.type;
-    if (previous.type != incoming.type)
+    if (incoming.type() == Type::Untyped)
+        return Value::null(previous.type());
+    if (previous.type() != incoming.type())
         fail(location, "Incompatible types.");
     return incoming;
 }
 
 double number(const Value &value, Location location)
 {
-    if (const auto *result = std::get_if<double>(&value.data))
+    if (const auto *result = value.getIf<double>())
         return *result;
     fail(location, "Expected a non-null number.");
 }
 
 bool boolean(const Value &value, Location location)
 {
-    if (const auto *result = std::get_if<bool>(&value.data))
+    if (const auto *result = value.getIf<bool>())
         return *result;
     fail(location, "Expected a non-null boolean.");
 }
@@ -933,25 +1069,25 @@ Value binaryOperation(K op, const Value &left, const Value &right, Location loca
 {
     if (op == K::Equal || op == K::NotEqual)
     {
-        if (left.type != right.type && left.type != Type::Untyped && right.type != Type::Untyped)
+        if (left.type() != right.type() && left.type() != Type::Untyped && right.type() != Type::Untyped)
             fail(location, "Cannot compare incompatible types.");
-        const bool equal = left.data == right.data;
+        const bool equal = left.hasSamePayload(right);
         return Value::boolean(op == K::Equal ? equal : !equal);
     }
 
     if (op == K::Plus)
     {
-        if (!left.isNull() && !right.isNull() && left.type == right.type)
+        if (!left.isNull() && !right.isNull() && left.type() == right.type())
         {
-            if (left.type == Type::Number)
-                return Value::number(std::get<double>(left.data) + std::get<double>(right.data));
-            if (left.type == Type::String)
+            if (left.type() == Type::Number)
+                return Value::number(*left.getIf<double>() + *right.getIf<double>());
+            if (left.type() == Type::String)
             {
-                const auto &first = std::get<QString>(left.data);
-                const auto &second = std::get<QString>(right.data);
+                const auto &first = *left.getIf<QString>();
+                const auto &second = *right.getIf<QString>();
                 if (first.size() > 1024 * 1024 - second.size())
                     fail(location, "String length limit exceeded.");
-                return {Type::String, first + second};
+                return Value::string(first + second);
             }
         }
         fail(location, "The + operator requires two non-null numbers or two non-null strings.");
@@ -963,8 +1099,8 @@ Value binaryOperation(K op, const Value &left, const Value &right, Location loca
     {
     case K::Minus: return Value::number(a - b);
     case K::Multiply: return Value::number(a * b);
-    case K::Divide: return b == 0 ? Value{Type::Number, {}} : Value::number(a / b);
-    case K::Remainder: return b == 0 ? Value{Type::Number, {}} : Value::number(std::fmod(a, b));
+    case K::Divide: return b == 0 ? Value::null(Type::Number) : Value::number(a / b);
+    case K::Remainder: return b == 0 ? Value::null(Type::Number) : Value::number(std::fmod(a, b));
     case K::Less: return Value::boolean(a < b);
     case K::LessEqual: return Value::boolean(a <= b);
     case K::Greater: return Value::boolean(a > b);
@@ -1012,7 +1148,15 @@ private:
     Value read(Frame &frame, Binding binding, const Token &name)
     {
         if (binding.function)
-            return {Type::Function, binding.function};
+        {
+            auto &reference = functionReferences[binding.function];
+            if (!reference)
+            {
+                reference = std::make_shared<FunctionReference>();
+                functions.insert(reference.get(), binding.function);
+            }
+            return Value::function(reference);
+        }
         const auto &values = binding.global ? globals : frame;
         const auto value = values.constFind(binding.slot);
         if (value == values.cend())
@@ -1027,6 +1171,81 @@ private:
         values.insert(binding.slot, replaceValue(previous, std::move(value), name.location));
     }
 
+    struct Access
+    {
+        const Accessors *accessors;
+        std::shared_ptr<const Collection> collection;
+        Value key;
+    };
+
+    static std::shared_ptr<const Collection> requireCollection(const Value &value, Location location)
+    {
+        if (const auto *collection = value.getIf<std::shared_ptr<const Collection>>();
+            value.type() == Type::Collection && collection && *collection && (*collection)->description)
+            return *collection;
+        fail(location, "Expected a non-null collection reference.");
+    }
+
+    static Value checkResult(Value value, const Description &description, Location location)
+    {
+        if (description && !(value.isNull() && value.type() == Type::Collection)
+            && requireCollection(value, location)->description != description)
+            fail(location, "Host returned a collection with a different description.");
+        return value;
+    }
+
+    Access resolveAccess(const Expression &expression, Frame &frame, bool reads, bool writes)
+    {
+        const auto location = expression.token.location;
+        if (expression.binding.property)
+        {
+            const auto &accessors = expression.binding.property->accessors;
+            checkAccess(accessors, location, reads, writes);
+            return {&accessors, {}, {}};
+        }
+
+        auto collection = requireCollection(evaluate(*expression.children.front(), frame), location);
+        const auto &accessors = collectionAccess(*collection->description, expression);
+        checkAccess(accessors, location, reads, writes);
+        auto key = expression.kind == E::Index ? evaluate(*expression.children[1], frame) : Value{};
+        return {&accessors, std::move(collection), std::move(key)};
+    }
+
+    static Value get(const Access &access, Location location)
+    {
+        QString error;
+        auto value = access.accessors->get(access.collection.get(), access.key, error);
+        if (!error.isEmpty())
+            fail(location, error);
+        return checkResult(std::move(value), access.accessors->resultDescription, location);
+    }
+
+    void assign(const Statement &statement, Frame &frame)
+    {
+        const auto &target = *statement.target;
+        const auto op = compoundOperator(statement.token.kind);
+        const auto location = target.token.location;
+        if (target.kind == E::Name && !target.binding.property)
+        {
+            const auto left = op ? read(frame, target.binding, target.token) : Value{};
+            auto right = evaluate(*statement.expression, frame);
+            if (op)
+                right = binaryOperation(*op, left, right, statement.token.location);
+            write(frame, target.binding, target.token, std::move(right));
+            return;
+        }
+
+        const auto access = resolveAccess(target, frame, op.has_value(), true);
+        const auto left = op ? get(access, location) : Value{};
+        auto right = evaluate(*statement.expression, frame);
+        if (op)
+            right = binaryOperation(*op, left, right, statement.token.location);
+        QString error;
+        access.accessors->set(access.collection.get(), access.key, right, error);
+        if (!error.isEmpty())
+            fail(location, error);
+    }
+
     Value evaluate(const Expression &expression, Frame &frame, bool needsValue = true)
     {
         const auto location = expression.token.location;
@@ -1039,7 +1258,12 @@ private:
         case E::Literal:
             return expression.value;
         case E::Name:
-            return read(frame, expression.binding, expression.token);
+            if (!expression.binding.property)
+                return read(frame, expression.binding, expression.token);
+            [[fallthrough]];
+        case E::Index:
+        case E::Property:
+            return get(resolveAccess(expression, frame, true, false), location);
         case E::Unary:
         {
             const auto value = evaluate(*children[0], frame);
@@ -1087,58 +1311,34 @@ private:
     {
         const auto location = expression.token.location;
         const auto target = evaluate(*expression.children[0], frame);
-        const auto *reference = std::get_if<const Function *>(&target.data);
-        if (!reference)
-            fail(location, "Expected a non-null function reference.");
-        const auto &function = **reference;
+        const auto *reference = target.getIf<std::shared_ptr<const FunctionReference>>();
+        const auto *bound = reference ? functions.value(reference->get()) : nullptr;
+        if (!bound)
+            fail(location, "Expected a non-null function reference from this execution.");
+        const auto &function = *bound;
         checkCall(expression, function, needsValue);
 
-        std::vector<Value> arguments;
+        QList<Value> arguments;
         arguments.reserve(expression.labels.size());
         for (size_t i = 1; i < expression.children.size(); ++i)
-            arguments.push_back(evaluate(*expression.children[i], frame));
+            arguments.append(evaluate(*expression.children[i], frame));
 
         if (function.host)
         {
-            QVariantList values;
-            values.reserve(arguments.size());
-            for (size_t i = 0; i < arguments.size(); ++i)
-            {
-                const auto &argument = arguments[i];
-                if (argument.isNull())
-                    values.append(QVariant());
-                else if (const auto *string = std::get_if<QString>(&argument.data))
-                    values.append(*string);
-                else if (const auto *numeric = std::get_if<double>(&argument.data))
-                    values.append(*numeric);
-                else if (const auto *flag = std::get_if<bool>(&argument.data))
-                    values.append(*flag);
-                else
-                    fail(expression.children[i + 1]->token.location, "Expected a scalar host argument.");
-            }
             QString error;
-            const auto value = function.host->invoke(values, error);
+            auto result = function.host->invoke(arguments, error);
             if (!error.isEmpty())
                 fail(location, error);
-            if (!function.returnsValue || !value.isValid())
-                return {};
-
-            switch (value.userType())
-            {
-            case QMetaType::Bool: return Value::boolean(value.toBool());
-            case QMetaType::Int:
-            case QMetaType::Double: return Value::number(value.toDouble());
-            case QMetaType::QString: return {Type::String, value.toString()};
-            default: fail(location, "Host function returned an unsupported value.");
-            }
+            return function.returnsValue
+                ? checkResult(std::move(result), function.host->resultDescription, location) : Value{};
         }
 
         if (callDepth >= maxCallDepth)
             fail(location, QString("Script call depth limit exceeded (%1).").arg(maxCallDepth));
         QScopedValueRollback<int> depth(callDepth, callDepth + 1);
         Frame locals;
-        for (size_t i = 0; i < arguments.size(); ++i)
-            locals.insert(function.parameters[i].binding.slot, std::move(arguments[i]));
+        for (qsizetype i = 0; i < arguments.size(); ++i)
+            locals.insert(function.parameters[i].binding.slot, arguments.at(i));
 
         const auto result = executeBlock(function.body, locals);
         if (function.returnsValue && result.flow != Flow::Return)
@@ -1176,20 +1376,13 @@ private:
             return {};
         }
         case K::Equal:
-        {
-            auto value = evaluate(*statement.expression, frame);
-            write(frame, statement.binding, statement.name, std::move(value));
-            return {};
-        }
         case K::AddAssign:
         case K::SubtractAssign:
-        {
-            const auto left = read(frame, statement.binding, statement.name);
-            const auto right = evaluate(*statement.expression, frame);
-            const auto op = statement.token.kind == K::AddAssign ? K::Plus : K::Minus;
-            write(frame, statement.binding, statement.name, binaryOperation(op, left, right, location));
+        case K::MultiplyAssign:
+        case K::DivideAssign:
+        case K::RemainderAssign:
+            assign(statement, frame);
             return {};
-        }
         case K::If:
             for (const auto &branch : statement.branches)
             {
@@ -1200,6 +1393,8 @@ private:
         case K::For:
         case K::While:
             return executeLoop(statement, frame);
+        case K::Foreach:
+            return executeForeach(statement, frame);
         case K::Break:
             return {Flow::Break};
         case K::Continue:
@@ -1244,6 +1439,38 @@ private:
         return {};
     }
 
+    Result executeForeach(const Statement &statement, Frame &frame)
+    {
+        const auto location = statement.expression->token.location;
+        const auto collection = requireCollection(evaluate(*statement.expression, frame), location);
+        const auto &enumerate = collection->description->enumerate;
+        if (!enumerate)
+            fail(location, "Collection does not support enumeration.");
+        QString error;
+        const auto next = enumerate(*collection, error);
+        if (!error.isEmpty() || !next)
+            fail(location, error.isEmpty() ? QStringLiteral("Host did not supply an enumerator.") : error);
+
+        while (true)
+        {
+            tick(location);
+            auto item = next(error);
+            if (!error.isEmpty())
+                fail(location, error);
+            if (!item)
+                return {};
+            frame.insert(statement.binding.slot, std::move(*item));
+            auto result = executeBlock(statement.body, frame);
+            frame.remove(statement.binding.slot);
+            if (result.flow == Flow::Break)
+                return {};
+            if (result.flow == Flow::Return)
+                return result;
+        }
+    }
+
+    QHash<const Function *, std::shared_ptr<const FunctionReference>> functionReferences;
+    QHash<const FunctionReference *, const Function *> functions;
     Frame globals;
     int callDepth = 0;
     int evaluationDepth = 0;
@@ -1256,14 +1483,57 @@ bool isKeyword(const QString &word)
     return keywords.contains(word);
 }
 
-QString run(const QString &source, const QList<HostFunction> &hostFunctions)
+Value Value::number(double value)
+{
+    if (!std::isfinite(value))
+        return null(Type::Number);
+    return {Type::Number, value};
+}
+
+Value Value::fromScalar(const QVariant &value)
+{
+    switch (value.userType())
+    {
+    case QMetaType::Bool: return boolean(value.toBool());
+    case QMetaType::Int:
+    case QMetaType::Double: return number(value.toDouble());
+    case QMetaType::QString: return string(value.toString());
+    default: return {};
+    }
+}
+
+QVariant Value::toScalar() const
+{
+    if (const auto *string = std::get_if<QString>(&data))
+        return *string;
+    if (const auto *numeric = std::get_if<double>(&data))
+        return *numeric;
+    if (const auto *flag = std::get_if<bool>(&data))
+        return *flag;
+    return {};
+}
+
+QString run(const QString &source, const QList<HostFunction> &hostFunctions,
+    const QList<HostProperty> &hostProperties,
+    const std::function<QString(const QString &)> &unknownBindingDiagnostic)
 {
     try
     {
         if (source.size() > maxSourceLength)
             fail({}, "Script length limit exceeded.");
         const auto tokens = lex(source);
-        auto script = Parser(tokens).parse();
+        QSet<QString> roots;
+        for (const auto &function : hostFunctions)
+        {
+            if (function.name.contains('.'))
+                roots.insert(function.name.section('.', 0, 0));
+        }
+        for (const auto &property : hostProperties)
+        {
+            if (property.name.contains('.'))
+                roots.insert(property.name.section('.', 0, 0));
+        }
+        auto script = Parser(tokens, roots).parse();
 
         std::vector<Function> hosts;
         hosts.reserve(hostFunctions.size());
@@ -1278,7 +1548,7 @@ QString run(const QString &source, const QList<HostFunction> &hostFunctions)
             hosts.push_back(std::move(function));
         }
 
-        Validator().validate(script, hosts);
+        Validator(unknownBindingDiagnostic).validate(script, hosts, hostProperties);
         Interpreter().execute(script);
         return {};
     }

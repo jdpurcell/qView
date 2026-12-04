@@ -22,14 +22,14 @@ With an image open, choose your command from **File → Commands**, the **Comman
 
 Selecting a `.simp` file with **Browse** fills in `@ScriptFile` and the path automatically. qView reads the file each time you run the command.
 
-For each example below, use the heading as the command name, set **Program** to `@ScriptText`, and paste the code into **Script**. `app.setSetting` stages changes for the duration of the script, and `app.getSetting` can read them back immediately. qView saves and applies the changes after the script finishes successfully. If the script fails, qView discards its staged changes.
+For each example below, use the heading as the command name, set **Program** to `@ScriptText`, and paste the code into **Script**. Read and write app-wide settings by key through `app.@settings`. Scripts can read their staged changes immediately. qView saves and applies the changes after the script finishes successfully. If the script fails, qView discards its staged changes.
 
 ### Toggle Smooth Scaling
 
 ```text
-var mode = app.getSetting("smoothscalingmode")
+var mode = app.@settings["smoothscalingmode"]
 var newMode = when mode = 0 then 1 else 0
-app.setSetting("smoothscalingmode", newMode)
+app.@settings["smoothscalingmode"] = newMode
 window.showMessage("Changed smooth scaling: " + (when newMode = 0 then "Disabled" else "Bilinear"))
 ```
 
@@ -37,13 +37,13 @@ This switches **Disabled** (`0`) to **Bilinear** (`1`) and switches any other mo
 
 ### Window settings
 
-`window.getSetting` reads the invoking window's current value, and `window.setSetting` changes only that window. Both support `sortmode`, `sortdescending`, and `stickyzoom`. Scripts can read their staged window changes immediately. qView applies them after successful execution, after applying any app-wide changes from the same script.
+`window.@sortMode`, `window.@sortDescending`, and `window.@stickyZoom` are read/write properties of the invoking window. Scripts can read their staged window changes immediately. qView applies them after successful execution, after applying any app-wide changes from the same script.
 
 #### Cycle Sort Mode
 
 ```text
-var mode = (window.getSetting("sortmode") + 1) % 6
-window.setSetting("sortmode", mode)
+var mode = (window.@sortMode + 1) % 6
+window.@sortMode = mode
 var name =
 ... when mode = 0 then "Name"
 ... when mode = 1 then "Date Modified"
@@ -59,8 +59,8 @@ This cycles through **Name**, **Date Modified**, **Date Created**, **Size**, **T
 #### Toggle Sort Direction
 
 ```text
-var descending = not window.getSetting("sortdescending")
-window.setSetting("sortdescending", descending)
+var descending = not window.@sortDescending
+window.@sortDescending = descending
 window.showMessage("Changed sort direction: " + (when descending then "Descending" else "Ascending"))
 ```
 

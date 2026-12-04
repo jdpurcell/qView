@@ -1254,6 +1254,7 @@ protected:
             R"re((?<string>"(?:[^"\\]|\\.)*(?:"|\\?$))|)re"
             R"re((?<continuation>^[ \t]*\.\.\.(?=[ \t]))|)re"
             R"re((?<number>(?:0[xX][0-9A-Fa-f]+|[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?![a-zA-Z0-9_]))|)re"
+            R"re((?<property>@[a-zA-Z_][a-zA-Z0-9_]*)|)re"
             R"re((?<word>[a-zA-Z_][a-zA-Z0-9_]*))re"
         ));
         const auto palette = editor->palette();
@@ -1269,6 +1270,8 @@ protected:
                 color = dark ? QColor("#a7d58b") : QColor("#327329");
             else if (match.capturedStart("number") >= 0)
                 color = dark ? QColor("#efbd85") : QColor("#9c4900");
+            else if (match.capturedStart("property") >= 0)
+                color = dark ? QColor("#82cfd5") : QColor("#246673");
             else if (match.capturedStart("continuation") >= 0 || SimpScript::isKeyword(match.captured("word")))
                 color = dark ? QColor("#a7baff") : QColor("#454bae");
 
