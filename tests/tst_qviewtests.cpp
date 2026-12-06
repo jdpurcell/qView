@@ -1742,6 +1742,81 @@ end
     QVERIFY(migrationError->text().contains("href=\"https://github.com/jdpurcell/qView/blob/master/docs/CustomCommands.md\""));
 }
 
+class ShortcutTests : public QObject
+{
+    Q_OBJECT
+
+private:
+    ShortcutManager::SShortcut shortcut(const QString &name) const
+    {
+        for (const auto &entry : qvApp->getShortcutManager().getShortcutsList())
+        {
+            if (entry.name == name)
+                return entry;
+        }
+        qFatal("Unknown shortcut: %s", qPrintable(name));
+    }
+
+private slots:
+    void init()
+    {
+        QSettings settings;
+        settings.remove("shortcuts");
+        settings.remove("options/customcommands");
+        qvApp->getShortcutManager().updateShortcuts();
+    }
+
+    void savedBindingsTakePriority()
+    {
+        const QStringList defaults = shortcut("zoomin").defaultShortcuts;
+        QVERIFY(defaults.size() >= 2);
+        const QString reserved = defaults.first();
+        // Quit occurs after Zoom In in the action list.
+        QSettings().setValue("shortcuts/quit", QStringList{reserved});
+        qvApp->getShortcutManager().updateShortcuts();
+
+        QStringList remaining = defaults;
+        remaining.removeAll(reserved);
+        QCOMPARE(shortcut("zoomin").shortcuts, remaining);
+        QCOMPARE(shortcut("quit").shortcuts, QStringList{reserved});
+        QCOMPARE(qvApp->getActionManager().getAction("zoomin")->shortcuts(),
+                 ShortcutManager::stringListToKeySequenceList(remaining));
+        QVERIFY(!QSettings().contains("shortcuts/zoomin"));
+
+        // Filtering does not rewrite settings or permanently discard defaults.
+        QSettings().remove("shortcuts/quit");
+        qvApp->getShortcutManager().updateShortcuts();
+        QCOMPARE(shortcut("zoomin").shortcuts, defaults);
+    }
+
+    void explicitBindingsArePreserved()
+    {
+        const QString binding = shortcut("zoomin").defaultShortcuts.first();
+        QSettings settings;
+        settings.setValue("shortcuts/zoomin", QStringList{});
+        settings.setValue("shortcuts/open", QStringList{binding});
+        settings.setValue("shortcuts/quit", QStringList{binding});
+        qvApp->getShortcutManager().updateShortcuts();
+
+        QVERIFY(shortcut("zoomin").shortcuts.isEmpty());
+        QCOMPARE(shortcut("open").shortcuts, QStringList{binding});
+        QCOMPARE(shortcut("quit").shortcuts, QStringList{binding});
+    }
+
+    void customCommandsTakePriority()
+    {
+        const QString binding = shortcut("zoomout").defaultShortcuts.first();
+        const CustomCommand command{"Test", "echo", "", {binding}, false};
+        QSettings().setValue("options/customcommands", QVariantList{command.toVariant()});
+        qvApp->getShortcutManager().updateShortcuts();
+
+        QStringList remaining = shortcut("zoomout").defaultShortcuts;
+        remaining.removeAll(binding);
+        QCOMPARE(shortcut("zoomout").shortcuts, remaining);
+        QVERIFY(!QSettings().contains("shortcuts/zoomout"));
+    }
+};
+
 int main(int argc, char *argv[])
 {
     QTemporaryDir settingsDir;
@@ -1758,9 +1833,11 @@ int main(int argc, char *argv[])
     ImageLoaderTests imageLoaderTests;
     ActionManagerTests actionManagerTests;
     SimpScriptTests simpScriptTests;
+    ShortcutTests shortcutTests;
     int result = QTest::qExec(&imageLoaderTests, argc, argv);
     result |= QTest::qExec(&actionManagerTests, argc, argv);
     result |= QTest::qExec(&simpScriptTests, argc, argv);
+    result |= QTest::qExec(&shortcutTests, argc, argv);
     return result;
 }
 

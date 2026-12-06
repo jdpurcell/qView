@@ -1,8 +1,10 @@
 #include "shortcutmanager.h"
 #include "qvapplication.h"
 #include "actionmanager.h"
+#include "customcommand.h"
 
 #include <QSettings>
+#include <QSet>
 
 ShortcutManager::ShortcutManager(QObject *parent) : QObject(parent)
 {
@@ -14,12 +16,39 @@ ShortcutManager::ShortcutManager(QObject *parent) : QObject(parent)
 void ShortcutManager::updateShortcuts()
 {
     QSettings settings;
+    QSet<QKeySequence> assignedShortcuts;
+    for (const auto &value : settings.value("options/" + QString(CustomCommand::settingKey)).toList())
+    {
+        for (const auto &sequence : stringListToKeySequenceList(CustomCommand::fromVariant(value).shortcuts))
+            assignedShortcuts.insert(sequence);
+    }
     settings.beginGroup("shortcuts");
 
-    // Set all shortcuts to the user-set shortcut or the default
+    // Reserve all saved bindings before assigning defaults, regardless of action order.
     for (auto &shortcut : shortcutsList)
     {
-        shortcut.shortcuts = settings.value(shortcut.name, shortcut.defaultShortcuts).toStringList();
+        shortcut.shortcuts = settings.value(shortcut.name).toStringList();
+        if (settings.contains(shortcut.name))
+        {
+            for (const auto &sequence : stringListToKeySequenceList(shortcut.shortcuts))
+                assignedShortcuts.insert(sequence);
+        }
+    }
+
+    for (auto &shortcut : shortcutsList)
+    {
+        // An explicitly empty binding must remain unassigned too.
+        if (settings.contains(shortcut.name))
+            continue;
+        for (const auto &binding : shortcut.defaultShortcuts)
+        {
+            const QKeySequence sequence = QKeySequence::fromString(binding);
+            if (!sequence.isEmpty() && !assignedShortcuts.contains(sequence))
+            {
+                shortcut.shortcuts.append(binding);
+                assignedShortcuts.insert(sequence);
+            }
+        }
     }
 
     // Set all action shortcuts now that the shortcuts have changed
