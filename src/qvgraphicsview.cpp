@@ -278,11 +278,15 @@ void QVGraphicsView::mouseDoubleClickEvent(QMouseEvent *event)
 bool QVGraphicsView::executeDoubleClickAction(const QPoint position, Qt::KeyboardModifiers modifiers)
 {
     const bool isAltAction = modifiers.testFlag(Qt::ControlModifier);
-    const bool isInNavRegion = !isAltAction && enableNavigationRegions && getNavigationRegion(position).has_value();
-    if (isInNavRegion)
+    if (isNavigationRegion(position, modifiers))
         return false;
     executeClickAction(isAltAction ? altDoubleClickAction : doubleClickAction, position);
     return true;
+}
+
+bool QVGraphicsView::isNavigationRegion(const QPoint position, Qt::KeyboardModifiers modifiers) const
+{
+    return !modifiers.testFlag(Qt::ControlModifier) && enableNavigationRegions && getNavigationRegion(position).has_value();
 }
 
 bool QVGraphicsView::event(QEvent *event)

@@ -57,7 +57,6 @@
 
 - (BOOL)gestureRecognizer:(NSGestureRecognizer *)gesture shouldReceiveTouch:(NSTouch *)touch
 {
-    Q_UNUSED(gesture);
     if (!graphicsView || !graphicsView->isVisible() || touch.type != NSTouchTypeDirect)
         return NO;
     if (dragging)
@@ -66,7 +65,15 @@
     if (!self.view.isFlipped)
         point.y = NSHeight(self.view.bounds) - point.y;
     const QPoint windowPoint = QPointF(point.x, point.y).toPoint();
-    return graphicsView->window()->childAt(windowPoint) == graphicsView->viewport();
+    if (graphicsView->window()->childAt(windowPoint) != graphicsView->viewport())
+        return NO;
+    // Navigation taps have no double-click action, so don't delay their mouse emulation.
+    if ([gesture isKindOfClass:[NSClickGestureRecognizer class]]) {
+        const QPoint position = graphicsView->viewport()->mapFrom(graphicsView->window(), windowPoint);
+        if (graphicsView->isNavigationRegion(position, QGuiApplication::queryKeyboardModifiers()))
+            return NO;
+    }
+    return YES;
 }
 
 - (BOOL)gestureRecognizer:(NSGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(NSGestureRecognizer *)other

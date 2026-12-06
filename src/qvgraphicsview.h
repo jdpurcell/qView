@@ -39,6 +39,8 @@ public:
 
     bool executeDoubleClickAction(const QPoint position, Qt::KeyboardModifiers modifiers);
 
+    bool isNavigationRegion(const QPoint position, Qt::KeyboardModifiers modifiers) const;
+
     QMimeData* getMimeData() const;
     void loadMimeData(const QMimeData *mimeData);
     void loadFile(const QString &fileName, const QString &baseDir = "", std::optional<int> initialFrameNumber = {});
