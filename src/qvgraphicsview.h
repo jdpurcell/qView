@@ -36,6 +36,8 @@ public:
         bool triggeredAction;
     };
 
+    bool executeDoubleClickAction(const QPoint position, Qt::KeyboardModifiers modifiers);
+
     QMimeData* getMimeData() const;
     void loadMimeData(const QMimeData *mimeData);
     void loadFile(const QString &fileName, const QString &baseDir = "", std::optional<int> initialFrameNumber = {});

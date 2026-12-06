@@ -268,20 +268,23 @@ void QVGraphicsView::mouseDoubleClickEvent(QMouseEvent *event)
     if (isTouchDragActive)
         return;
 
-    if (event->button() == Qt::MouseButton::LeftButton)
-    {
-        const bool isAltAction = event->modifiers().testFlag(Qt::ControlModifier);
-        const bool isInNavRegion = !isAltAction && enableNavigationRegions && getNavigationRegion(lastMousePos).has_value();
-        if (!isInNavRegion)
-        {
-            executeClickAction(isAltAction ? altDoubleClickAction : doubleClickAction, event->position().toPoint());
-            return;
-        }
-    }
+    if (event->button() == Qt::MouseButton::LeftButton &&
+        executeDoubleClickAction(event->position().toPoint(), event->modifiers()))
+        return;
 
     // Pass unhandled events to QWidget instead of QGraphicsView otherwise we won't
     // receive a press event for the second click of a double click
     QWidget::mouseDoubleClickEvent(event);
+}
+
+bool QVGraphicsView::executeDoubleClickAction(const QPoint position, Qt::KeyboardModifiers modifiers)
+{
+    const bool isAltAction = modifiers.testFlag(Qt::ControlModifier);
+    const bool isInNavRegion = !isAltAction && enableNavigationRegions && getNavigationRegion(position).has_value();
+    if (isInNavRegion)
+        return false;
+    executeClickAction(isAltAction ? altDoubleClickAction : doubleClickAction, position);
+    return true;
 }
 
 bool QVGraphicsView::event(QEvent *event)
