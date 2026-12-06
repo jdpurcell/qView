@@ -112,6 +112,8 @@ jobs:
           APPLE_ID_PASS: ${{ secrets.APPLE_ID_PASS }}
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           if ($IsWindows) {
             & dist/scripts/windeployqt.ps1 ${{ env.buildNumString }}
           } elseif ($IsMacOS) {
@@ -126,4 +128,5 @@ jobs:
         with:
           name: qView-JDP-${{ env.buildNumString }}-${{ runner.os }}${{ matrix.osSuffix }}.zip
           path: bin
+          if-no-files-found: error
           archive: ${{ matrix.zipArtifact }}

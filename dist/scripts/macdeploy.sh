@@ -1,6 +1,8 @@
-#!/usr/bin/bash
+#!/bin/bash
+set -euo pipefail
 
 cd bin
+APPLE_NOTARIZE_REQUESTED="${APPLE_NOTARIZE_REQUESTED:-false}"
 
 echo "Running macdeployqt"
 macdeployqt qView.app
@@ -32,18 +34,35 @@ if [[ "$APPLE_NOTARIZE_REQUESTED" == "true" ]]; then
 else
     codesign --sign - --deep --force "qView.app"
 fi
+codesign --verify --deep --strict "qView.app"
+
+if [[ "$APPLE_NOTARIZE_REQUESTED" == "true" ]]; then
+    TEAM_ID=$(codesign -dv --verbose=2 "qView.app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+    NOTARY_ARGS=(--apple-id "$APPLE_ID_USER" --password "$APPLE_ID_PASS" --team-id "$TEAM_ID")
+    # Keep normal output so notarytool's live progress remains visible in Actions.
+    ditto -c -k --keepParent "qView.app" "qView-notarization.zip"
+    xcrun notarytool submit "qView-notarization.zip" "${NOTARY_ARGS[@]}" --wait
+    xcrun stapler staple "qView.app"
+    xcrun stapler validate "qView.app"
+    rm "qView-notarization.zip"
+fi
 
 echo "Creating disk image"
 BUILD_NAME=qView-JDP-$1
-DMG_FILENAME=$BUILD_NAME-macOS$2.dmg
-hdiutil create -srcfolder "qView.app" -volname "$BUILD_NAME" -format UDSB "qView.sparsebundle"
+DMG_FILENAME=$BUILD_NAME-macOS${2:-}.dmg
+STAGING=$(mktemp -d)
+ditto "qView.app" "$STAGING/qView.app"
+ln -s /Applications "$STAGING/Applications"
+# man hdiutil: an intermediate sparsebundle produces a more space-efficient DMG.
+hdiutil create -srcfolder "$STAGING" -volname "$BUILD_NAME" -format UDSB "qView.sparsebundle"
 hdiutil convert "qView.sparsebundle" -format ULFO -o "$DMG_FILENAME"
-rm -r qView.sparsebundle
+rm -r qView.sparsebundle "$STAGING"
 if [[ "$APPLE_NOTARIZE_REQUESTED" == "true" ]]; then
     codesign --sign "$APPLE_DEVID_APP_CERT_NAME" --timestamp --identifier "$APP_IDENTIFIER.dmg" "$DMG_FILENAME"
-    xcrun notarytool submit "$DMG_FILENAME" --apple-id "$APPLE_ID_USER" --password "$APPLE_ID_PASS" --team-id "${APPLE_DEVID_APP_CERT_NAME: -11:10}" --wait
+    xcrun notarytool submit "$DMG_FILENAME" "${NOTARY_ARGS[@]}" --wait
     xcrun stapler staple "$DMG_FILENAME"
     xcrun stapler validate "$DMG_FILENAME"
+    codesign --verify --strict "$DMG_FILENAME"
 fi
 
-rm -r *.app
+rm -r qView.app

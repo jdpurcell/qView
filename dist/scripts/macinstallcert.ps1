@@ -2,6 +2,9 @@
 
 using namespace System.Security.Cryptography.X509Certificates
 
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+
 if (-not $env:APPLE_DEVID_APP_CERT_DATA) {
     return
 }
@@ -22,6 +25,8 @@ $keychainPass = [Guid]::NewGuid().ToString()
 & security set-keychain-settings
 # Import certificate and allow codesign to access it
 & security import $certPath -P $env:APPLE_DEVID_APP_CERT_PASS -T /usr/bin/codesign
+# Allow signing tools to use the private key without a GUI prompt
+& security set-key-partition-list -S 'apple-tool:,apple:,codesign:' -s -k $keychainPass $keychainPath
 
 $cert = New-Object X509Certificate2($certPath, $env:APPLE_DEVID_APP_CERT_PASS)
 $certName = $cert.GetNameInfo([X509NameType]::SimpleName, $false)
