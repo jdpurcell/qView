@@ -13,6 +13,8 @@ public:
 
     static void setUserDefaults();
 
+    static void configureMenuImageVisibility();
+
     static void registerWillPowerOffObserver();
 
     static int registerSettingsReloadNotification();

@@ -84,6 +84,10 @@ QVApplication::QVApplication(int &argc, char **argv) : QApplication(argc, argv)
     // Ask Qt to show menu icons - the action clone logic decides whether to actually set icons
     setAttribute(Qt::AA_DontShowIconsInMenus, false);
 
+#ifdef COCOA_LOADED
+    QVCocoaFunctions::configureMenuImageVisibility();
+#endif
+
     // Setup macOS dock menu
     dockMenu = new QMenu();
     connect(dockMenu, &QMenu::triggered, this, [](QAction *triggeredAction){

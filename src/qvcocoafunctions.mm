@@ -41,6 +41,30 @@ void QVCocoaFunctions::showMenu(QMenu *menu, const QPoint &point, QWindow *windo
     [view rightMouseUp:upEvent];
 }
 
+void QVCocoaFunctions::configureMenuImageVisibility()
+{
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+    if (@available(macOS 27.0, *)) {
+        // Qt already omits images when qView's menu-icon options disable them.
+        // Override AppKit's new default only for images Qt actually supplies.
+        auto showImage = ^(NSNotification *notification) {
+            NSMenu *menu = notification.object;
+            const NSInteger index = [notification.userInfo[@"NSMenuItemIndex"] integerValue];
+            if (index < 0 || index >= menu.numberOfItems)
+                return;
+            NSMenuItem *item = [menu itemAtIndex:index];
+            if (item.image && item.preferredImageVisibility != NSMenuItemImageVisibilityVisible)
+                item.preferredImageVisibility = NSMenuItemImageVisibilityVisible;
+        };
+        // Observe additions and image changes, including lazily populated submenus.
+        // These observers have application lifetime and capture no Qt objects.
+        NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+        [center addObserverForName:NSMenuDidAddItemNotification object:nil queue:nil usingBlock:showImage];
+        [center addObserverForName:NSMenuDidChangeItemNotification object:nil queue:nil usingBlock:showImage];
+    }
+#endif
+}
+
 void QVCocoaFunctions::setUserDefaults()
 {
     [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"NSFullScreenMenuItemEverywhere"];

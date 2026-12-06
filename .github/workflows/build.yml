@@ -25,7 +25,7 @@ jobs:
             osSuffix: '_aarch64'
             buildArch: 'Arm64'
             zipArtifact: false
-          - runner: 'macos-26'
+          - runner: 'xcode-27'
             qtVersion: '6.12.1'
             qtModules: 'qtimageformats'
             buildArch: 'Universal'
