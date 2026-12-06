@@ -288,7 +288,7 @@ void QVScriptRunner::runText(MainWindow &viewer, const QString &source)
             window->showStatusMessage(*message);
             return {};
         }},
-        {"convert.toString", {"value"}, [](const QList<Value> &arguments, QString &error) -> Value {
+        {"utils.convert.toString", {"value"}, [](const QList<Value> &arguments, QString &error) -> Value {
             const auto &value = arguments.front();
             if (value.isNull())
                 return Value::string(QStringLiteral("null"));
@@ -300,7 +300,7 @@ void QVScriptRunner::runText(MainWindow &viewer, const QString &source)
                 return Value::string(*flag ? QStringLiteral("true") : QStringLiteral("false"));
             error = tr("Expected a string, number, boolean, or null.");
             return {};
-        }, true}
+        }, true, {}, {SimpScript::Type::String, SimpScript::Type::Number, SimpScript::Type::Boolean}}
     }, {
         {"app.@settings", {
             [settings](const Collection *, const Value &, QString &) -> Value {

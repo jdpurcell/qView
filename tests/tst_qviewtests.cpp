@@ -68,9 +68,11 @@ class SimpScriptTests : public QObject
 private slots:
     void testScript();
     void testRecursiveExpressionDepth();
+    void testParserNestingLimits();
     void testErrors_data();
     void testErrors();
     void testHostRegistration();
+    void testExtensionsAndTypeTests();
     void testHostCollections();
     void testCustomCommand();
 };
@@ -1024,6 +1026,10 @@ void SimpScriptTests::testScript()
     QStringList messages;
     const auto error = SimpScript::run(QStringLiteral(R"script(
 var total = 0
+if false
+    var decimalProperty = 1.@x
+    var hexProperty = 0x1.@x
+end
 show(when run() = 5 then "loop" else "failed")
 function run()
     for i = 0 while i < 8 step 2
@@ -1108,6 +1114,27 @@ end
     QCOMPARE(visits, 1);
 }
 
+void SimpScriptTests::testParserNestingLimits()
+{
+    const auto nestedBlocks = [](int depth) {
+        return QStringLiteral("if true\n").repeated(depth) + QStringLiteral("var x = 1\n")
+            + QStringLiteral("end\n").repeated(depth);
+    };
+    const auto nestedGrouping = [](int depth) {
+        return QStringLiteral("var x = ") + QString(depth, '(') + QStringLiteral("1") + QString(depth, ')');
+    };
+
+    const auto blocksAtLimit = SimpScript::run(nestedBlocks(64), {});
+    QVERIFY2(blocksAtLimit.isEmpty(), qPrintable(blocksAtLimit));
+    const auto blocksOverLimit = SimpScript::run(nestedBlocks(65), {});
+    QVERIFY2(blocksOverLimit.contains("Block nesting limit exceeded"), qPrintable(blocksOverLimit));
+
+    const auto groupingAtLimit = SimpScript::run(nestedGrouping(128), {});
+    QVERIFY2(groupingAtLimit.isEmpty(), qPrintable(groupingAtLimit));
+    const auto groupingOverLimit = SimpScript::run(nestedGrouping(129), {});
+    QVERIFY2(groupingOverLimit.contains("Expression nesting limit exceeded"), qPrintable(groupingOverLimit));
+}
+
 void SimpScriptTests::testErrors_data()
 {
     QTest::addColumn<QString>("source");
@@ -1135,6 +1162,18 @@ void SimpScriptTests::testErrors_data()
     QTest::newRow("uninitialized global")
         << QStringLiteral("get()\nvar x = 1\nfunction get()\nreturn global.x\nend")
         << QStringLiteral("has not been initialized") << 0;
+    QTest::newRow("forward qualified global in unreachable script code")
+        << QStringLiteral("visit()\nif false\nvar y = global.x\nend\nvar x = 1")
+        << QStringLiteral("Global variable 'x' is not declared yet") << 0;
+    QTest::newRow("qualified global in its initializer")
+        << QStringLiteral("visit()\nvar x = global.x")
+        << QStringLiteral("Global variable 'x' is not declared yet") << 0;
+    QTest::newRow("forward qualified global assignment at script level")
+        << QStringLiteral("visit()\nglobal.x = 2\nvar x = 1")
+        << QStringLiteral("Global variable 'x' is not declared yet") << 0;
+    QTest::newRow("assignment to uninitialized global skips right-hand side")
+        << QStringLiteral("set()\nvar x = 1\nfunction set()\nglobal.x = visitValue()\nend")
+        << QStringLiteral("Global variable 'x' has not been initialized") << 0;
     QTest::newRow("typed null")
         << QStringLiteral("var a = 2\na = null\nvar b = a\nb = \"text\"")
         << QStringLiteral("Incompatible types") << 0;
@@ -1153,6 +1192,12 @@ void SimpScriptTests::testErrors_data()
     QTest::newRow("malformed hex")
         << QStringLiteral("var x = 0x1G")
         << QStringLiteral("Malformed numeric literal") << 0;
+    QTest::newRow("malformed hex fraction")
+        << QStringLiteral("var x = 0x1.8")
+        << QStringLiteral("Malformed numeric literal") << 0;
+    QTest::newRow("property access on a number fails at runtime")
+        << QStringLiteral("visit()\nvar x = 1.@x")
+        << QStringLiteral("Expected a non-null collection reference") << 1;
     QTest::newRow("call depth")
         << QStringLiteral("function f()\nf()\nend\nf()")
         << QStringLiteral("call depth limit exceeded (256)") << 0;
@@ -1161,7 +1206,7 @@ void SimpScriptTests::testErrors_data()
         << QStringLiteral("Unknown host binding 'window.missing'") << 0;
     QTest::newRow("unknown namespace")
         << QStringLiteral("Window.ping()")
-        << QStringLiteral("Unknown host binding 'Window.ping'") << 0;
+        << QStringLiteral("'Window' is not declared") << 0;
     QTest::newRow("namespace root is reserved")
         << QStringLiteral("function f(window)\nend")
         << QStringLiteral("'window' is a registered host namespace") << 0;
@@ -1187,6 +1232,10 @@ void SimpScriptTests::testErrors()
             ++actualVisits;
             return {};
         }},
+        {"visitValue", {}, [&actualVisits](const QList<SimpScript::Value> &, QString &) {
+            ++actualVisits;
+            return SimpScript::Value::number(2);
+        }, true},
         {"window.ping", {}, [](const QList<SimpScript::Value> &, QString &) -> SimpScript::Value { return {}; }}
     });
     QVERIFY2(error.startsWith("Line ") && error.contains(diagnostic), qPrintable(error));
@@ -1203,6 +1252,101 @@ void SimpScriptTests::testHostRegistration()
     QVERIFY2(invalid.contains("Invalid parameter name 'if'"), qPrintable(invalid));
     const auto duplicate = run("return", {{"host.inspect", {"value", "value"}, callback}});
     QVERIFY2(duplicate.contains("Duplicate parameter name 'value'"), qPrintable(duplicate));
+}
+
+void SimpScriptTests::testExtensionsAndTypeTests()
+{
+    using namespace SimpScript;
+    QStringList events;
+    const QList<HostFunction> hosts{
+        {"numbers.format", {"value", "digits"}, [&events](const QList<Value> &, QString &) {
+            events.append("number format");
+            return Value::string("number");
+        }, true, {}, {Type::Number}},
+        {"strings.format", {"value"}, [&events](const QList<Value> &, QString &) {
+            events.append("string format");
+            return Value::string("string");
+        }, true, {}, {Type::String}},
+        {"receiver", {}, [&events](const QList<Value> &, QString &) {
+            events.append("receiver");
+            return Value::string("text");
+        }, true},
+        {"digits", {}, [&events](const QList<Value> &, QString &) {
+            events.append("digits");
+            return Value::number(2);
+        }, true},
+        {"check", {"condition"}, [](const QList<Value> &values, QString &error) -> Value {
+            const auto *condition = values.front().getIf<bool>();
+            if (!condition || !*condition)
+                error = "Assertion failed.";
+            return {};
+        }}
+    };
+
+    auto error = run(QStringLiteral(R"script(
+var string = "hello"
+check(string is string and not null is string and (1 / 0) is number)
+check(check is function and true is boolean)
+check(12.square() = 144 and 0xF.square() = 225)
+check("".fallback(fallbackValue: "unused") = "")
+check((1 / 0).fallback(7) = 7)
+check(fallback(true, false))
+check(1.format(digits: digits()) = "number")
+check(receiver().format() = "string")
+if false
+    var x = "hello".log()
+end
+"hello".log()
+function square(value) extends number
+    return value * value
+end
+function fallback(value, fallbackValue) extends string, number
+    return value ?? fallbackValue
+end
+function log(value) extends string
+    check(value is string)
+end
+if true
+    check("ab".local() = "ab")
+    function local(value) extends string
+        return value
+    end
+end
+if true
+    check(4.local() = 2)
+    function local(value) extends number
+        return value / 2
+    end
+end
+)script"), hosts);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(events, (QStringList{"digits", "number format", "receiver", "string format"}));
+
+    events.clear();
+    error = run("receiver().format(digits: digits())", hosts);
+    QVERIFY2(error.contains("expects 0 argument(s)"), qPrintable(error));
+    QCOMPARE(events, (QStringList{"receiver"}));
+
+    events.clear();
+    error = run("true.format(digits())", hosts);
+    QVERIFY2(error.contains("does not support this receiver type"), qPrintable(error));
+    QVERIFY(events.isEmpty());
+    error = run("1.format(value: digits())", hosts);
+    QVERIFY2(error.contains("Expected argument label 'digits'"), qPrintable(error));
+    QVERIFY(events.isEmpty());
+
+    error = run("if false\ntrue.unknown()\nend", hosts);
+    QVERIFY2(error.contains("Unknown extension 'unknown'"), qPrintable(error));
+    error = run("if false\nvar x = 1 is null\nend", hosts);
+    QVERIFY2(error.contains("Expected an associated type name"), qPrintable(error));
+    error = run("var x = 1 is number = true", hosts);
+    QVERIFY2(error.contains("Comparisons cannot be chained"), qPrintable(error));
+    error = run("if false\nvar x = 1 is number + 1\nend", hosts);
+    QVERIFY2(error.contains("Group the type test"), qPrintable(error));
+    error = run("function format(value) extends number\nend", hosts);
+    QVERIFY2(error.contains("Conflicting receiver type"), qPrintable(error));
+    error = run("function noop() extends number\nend", hosts);
+    QVERIFY2(error.contains("requires a receiver parameter"), qPrintable(error));
 }
 
 void SimpScriptTests::testHostCollections()
@@ -1424,10 +1568,10 @@ if settings["sortdescending"] and settings["calculatedzoommode"] = 1
 ... and window.@sortMode = 4 and not window.@sortDescending
 ... and window.@stickyZoom
 ... and settings["slideshowtimer"] = 3.5 and settings["customtitlebartext"] = "0"
-    var details = convert.toString(settings["calculatedzoommode"]) + " " + convert.toString(1.2345678901234567)
-    ... + " " + convert.toString(true) + " " + convert.toString(false)
-    ... + " " + convert.toString(null) + " " + convert.toString(1 / 0)
-    if convert.toString(text) = text and details = "1 1.2345678901234567 true false null null"
+    var details = settings["calculatedzoommode"].toString() + " " + 1.2345678901234567.toString()
+    ... + " " + true.toString() + " " + utils.convert.toString(false)
+    ... + " " + utils.convert.toString(null) + " " + (1 / 0).toString()
+    if text.toString() = text and details = "1 1.2345678901234567 true false null null"
         window.showMessage(message: text + " " + details)
     end
 end

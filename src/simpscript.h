@@ -111,6 +111,8 @@ struct HostFunction
     std::function<Value(const QList<Value> &, QString &error)> invoke;
     bool returnsValue = false;
     Description resultDescription = {};
+    // An empty list registers only the ordinary call form.
+    QList<Type> extensionTypes = {};
 };
 
 bool isKeyword(const QString &word);

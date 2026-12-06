@@ -38,7 +38,7 @@ struct Diagnostic
 enum class TokenKind
 {
     Eof, Newline, Identifier, Property, Number, String,
-    And, Break, Continue, Else, End, False, For, Foreach, Function, Global, If, In,
+    And, Break, Continue, Else, End, False, For, Foreach, Function, Global, If, In, Is,
     Not, Null, Or, Return, Step, Then, True, Var, When, While,
     Open, Close, Comma, Colon, Dot, Plus, Minus, Multiply, Divide, Remainder,
     Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, Coalesce, AddAssign, SubtractAssign, MultiplyAssign, DivideAssign, RemainderAssign,
@@ -77,7 +77,7 @@ bool isHorizontalSpace(QChar c)
 const QHash<QString, K> keywords = {
     {"and", K::And}, {"break", K::Break}, {"continue", K::Continue}, {"else", K::Else},
     {"end", K::End}, {"false", K::False}, {"for", K::For}, {"foreach", K::Foreach}, {"in", K::In}, {"function", K::Function},
-    {"global", K::Global}, {"if", K::If}, {"not", K::Not}, {"null", K::Null},
+    {"global", K::Global}, {"if", K::If}, {"is", K::Is}, {"not", K::Not}, {"null", K::Null},
     {"or", K::Or}, {"return", K::Return}, {"step", K::Step}, {"then", K::Then},
     {"true", K::True}, {"var", K::Var}, {"when", K::When}, {"while", K::While}
 };
@@ -175,7 +175,7 @@ std::vector<Token> lex(QString source)
                 {
                     while (isDigit(character(offset)))
                         ++offset;
-                    if (character(offset) == '.')
+                    if (character(offset) == '.' && isDigit(character(offset + 1)))
                     {
                         ++offset;
                         skipDigits(isDigit);
@@ -188,7 +188,9 @@ std::vector<Token> lex(QString source)
                         skipDigits(isDigit);
                     }
                 }
-                if (isIdentifierPart(character(offset)) || character(offset) == '.')
+                // A dot can also start a property suffix, which the parser validates.
+                if (isIdentifierPart(character(offset))
+                    || (character(offset) == '.' && isDigit(character(offset + 1))))
                     fail(location, "Malformed numeric literal.");
                 tokens.push_back({K::Number, location, line.mid(start, offset - start)});
             }
@@ -254,6 +256,12 @@ std::vector<Token> lex(QString source)
 }
 
 struct Function;
+using ExtensionTargets = QHash<int, const Function *>;
+
+bool isExtensionType(Type type)
+{
+    return type == Type::Number || type == Type::String || type == Type::Boolean;
+}
 
 
 double hexadecimalNumber(const QString &text)
@@ -299,7 +307,13 @@ struct Binding
 
 struct Expression
 {
-    enum class Kind { Literal, Name, Unary, Binary, When, Call, Index, Property };
+    enum class Kind { Literal, Name, Unary, Binary, When, Call, ExtensionCall, TypeTest, Index, Property };
+
+    struct CallArgument
+    {
+        std::optional<Token> label;
+        std::unique_ptr<Expression> value;
+    };
 
     Kind kind;
     Token token;
@@ -309,16 +323,24 @@ struct Expression
     Description description;
     Binding binding;
     std::vector<std::unique_ptr<Expression>> children;
-    std::vector<Token> labels;
+    std::unique_ptr<Expression> callee;
+    std::vector<CallArgument> arguments;
+    ExtensionTargets extensionTargets;
+    Type testedType = Type::Untyped;
     int depth = 1;
 
     Expression(Kind kind, Token token) : kind(kind), token(std::move(token)) {}
 
-    void append(std::unique_ptr<Expression> child)
+    void includeDepth(const Expression &child)
     {
-        depth = qMax(depth, child->depth + 1);
+        depth = qMax(depth, child.depth + 1);
         if (depth > 64)
             fail(token.location, "Expression nesting limit exceeded.");
+    }
+
+    void append(std::unique_ptr<Expression> child)
+    {
+        includeDepth(*child);
         children.push_back(std::move(child));
     }
 };
@@ -342,6 +364,7 @@ struct Function
     Block body;
     bool returnsValue = false;
     const HostFunction *host = nullptr;
+    QList<Type> extensionTypes;
 };
 
 struct Statement
@@ -369,7 +392,7 @@ int precedence(K kind)
     case K::And: return 2;
     case K::Coalesce: return 3;
     case K::Equal: case K::NotEqual: case K::Less: case K::LessEqual:
-    case K::Greater: case K::GreaterEqual: return 5;
+    case K::Greater: case K::GreaterEqual: case K::Is: return 5;
     case K::Plus: case K::Minus: return 6;
     case K::Multiply: case K::Divide: case K::Remainder: return 7;
     default: return 0;
@@ -424,11 +447,30 @@ private:
         return take();
     }
 
+    static Type parseTypeName(const Token &token)
+    {
+        if (token.kind == K::Function)
+            return Type::Function;
+        if (token.kind == K::Identifier)
+        {
+            if (token.text == "number")
+                return Type::Number;
+            if (token.text == "string")
+                return Type::String;
+            if (token.text == "boolean")
+                return Type::Boolean;
+            if (token.text == "collection")
+                return Type::Collection;
+        }
+        fail(token.location, "Expected an associated type name.");
+    }
+
     void newline() { expect(K::Newline, "Expected the end of the logical line."); }
 
     Block block()
     {
-        if (blockDepth >= 64)
+        // The implicit script body enters at depth zero.
+        if (blockDepth > 64)
             fail(peek().location, "Block nesting limit exceeded.");
         QScopedValueRollback<int> depth(blockDepth, blockDepth + 1);
         Block result;
@@ -520,6 +562,18 @@ private:
                 while (match(K::Comma));
             }
             expect(K::Close, "Expected ')' after parameters.");
+            if (peek().kind == K::Identifier && peek().text == "extends")
+            {
+                take();
+                do
+                {
+                    const auto token = take();
+                    const auto type = parseTypeName(token);
+                    if (!isExtensionType(type))
+                        fail(token.location, "An extension must extend number, string, or boolean.");
+                    result.function->extensionTypes.append(type);
+                } while (match(K::Comma));
+            }
             newline();
             result.function->body = block();
             expect(K::End, "Expected 'end' after function.");
@@ -537,7 +591,7 @@ private:
             }
             else
             {
-                if (left->kind != E::Call)
+                if (left->kind != E::Call && left->kind != E::ExtensionCall)
                     fail(result.token.location, "Expected a statement or standalone function call.");
                 result.expression = std::move(left);
             }
@@ -566,7 +620,8 @@ private:
 
     Expr operatorExpression(int minimum = 1)
     {
-        if (expressionDepth >= 128)
+        // The initial expression parser call enters at depth zero.
+        if (expressionDepth > 128)
             fail(peek().location, "Expression nesting limit exceeded.");
         QScopedValueRollback<int> depth(expressionDepth, expressionDepth + 1);
 
@@ -585,6 +640,17 @@ private:
             auto op = take();
             if (level == 5 && std::exchange(compared, true))
                 fail(op.location, "Comparisons cannot be chained without parentheses.");
+            if (op.kind == K::Is)
+            {
+                auto test = std::make_unique<Expression>(E::TypeTest, op);
+                test->testedType = parseTypeName(take());
+                if (precedence(peek().kind) > level)
+                    fail(peek().location, "Group the type test before using it as an arithmetic operand.");
+                test->append(std::move(left));
+                left = std::move(test);
+                continue;
+            }
+
             auto binary = std::make_unique<Expression>(E::Binary, op);
             binary->append(std::move(left));
             binary->append(operatorExpression(level + (op.kind == K::Coalesce ? 0 : 1)));
@@ -611,6 +677,13 @@ private:
             }
             if (match(K::Dot))
             {
+                if (peek().kind == K::Identifier)
+                {
+                    const auto member = take();
+                    expect(K::Open, "Expected '(' after extension name.");
+                    result = parseCall(std::move(result), E::ExtensionCall, member);
+                    continue;
+                }
                 auto property = std::make_unique<Expression>(E::Property, expect(K::Property, "Expected a collection property."));
                 property->append(std::move(result));
                 result = std::move(property);
@@ -618,26 +691,33 @@ private:
             }
             if (peek().kind != K::Open)
                 break;
-            auto call = std::make_unique<Expression>(E::Call, take());
-            call->append(std::move(result));
-            if (peek().kind != K::Close)
-            {
-                do
-                {
-                    Token label{K::Identifier, peek().location};
-                    if (peek().kind == K::Identifier && peek(1).kind == K::Colon)
-                    {
-                        label = take();
-                        take();
-                    }
-                    call->labels.push_back(std::move(label));
-                    call->append(expression());
-                } while (match(K::Comma));
-            }
-            expect(K::Close, "Expected ')' after arguments.");
-            result = std::move(call);
+            result = parseCall(std::move(result), E::Call, take());
         }
         return result;
+    }
+
+    Expr parseCall(Expr target, E kind, Token token)
+    {
+        auto call = std::make_unique<Expression>(kind, std::move(token));
+        call->includeDepth(*target);
+        call->callee = std::move(target);
+        if (peek().kind != K::Close)
+        {
+            do
+            {
+                std::optional<Token> label;
+                if (peek().kind == K::Identifier && peek(1).kind == K::Colon)
+                {
+                    label = take();
+                    take();
+                }
+                auto value = expression();
+                call->includeDepth(*value);
+                call->arguments.push_back({std::move(label), std::move(value)});
+            } while (match(K::Comma));
+        }
+        expect(K::Close, "Expected ')' after arguments.");
+        return call;
     }
 
     Expr primary()
@@ -660,7 +740,7 @@ private:
             return result;
         }
         case K::Identifier:
-            if (roots.contains(token.text) || (peek().kind == K::Dot && peek(1).kind == K::Identifier))
+            if (roots.contains(token.text))
             {
                 while (match(K::Dot))
                 {
@@ -704,15 +784,17 @@ private:
 void checkCall(const Expression &call, const Function &function, bool needsValue)
 {
     const auto location = call.token.location;
-    if (call.labels.size() != function.parameters.size())
+    const size_t receiverCount = call.kind == E::ExtensionCall ? 1 : 0;
+    const auto expected = function.parameters.size() - receiverCount;
+    if (call.arguments.size() != expected)
         fail(location, QString("'%1' expects %2 argument(s), got %3.")
-            .arg(function.name.text).arg(function.parameters.size()).arg(call.labels.size()));
-    for (size_t i = 0; i < call.labels.size(); ++i)
+            .arg(function.name.text).arg(expected).arg(call.arguments.size()));
+    for (size_t i = 0; i < call.arguments.size(); ++i)
     {
-        const auto &label = call.labels[i];
-        const auto &parameter = function.parameters[i].name.text;
-        if (!label.text.isEmpty() && label.text != parameter)
-            fail(label.location, QString("Expected argument label '%1'.").arg(parameter));
+        const auto &label = call.arguments[i].label;
+        const auto &parameter = function.parameters[i + receiverCount].name.text;
+        if (label && label->text != parameter)
+            fail(label->location, QString("Expected argument label '%1'.").arg(parameter));
     }
     if (needsValue && !function.returnsValue)
         fail(location, QString("'%1' does not return a value.").arg(function.name.text));
@@ -761,6 +843,7 @@ public:
                     fail({}, QString("Duplicate parameter name '%1' in host function '%2'.").arg(name, host.name.text));
                 parameterNames.insert(name);
             }
+            registerExtensions(host);
             if (host.name.text.contains('.'))
                 qualifiedHosts.insert(host.name.text, {-1, false, &host});
         }
@@ -789,6 +872,26 @@ public:
     }
 
 private:
+    void registerExtensions(const Function &function)
+    {
+        if (function.extensionTypes.isEmpty())
+            return;
+        const auto &token = function.name;
+        if (function.parameters.empty())
+            fail(token.location, QString("Extension '%1' requires a receiver parameter.").arg(token.text));
+
+        auto &targets = extensions[token.text.section('.', -1)];
+        for (const auto type : function.extensionTypes)
+        {
+            if (!isExtensionType(type))
+                fail(token.location, QString("Unsupported receiver type for extension '%1'.").arg(token.text));
+            const auto key = static_cast<int>(type);
+            if (targets.contains(key))
+                fail(token.location, QString("Conflicting receiver type for extension '%1'.").arg(token.text));
+            targets.insert(key, &function);
+        }
+    }
+
     void registerName(const QString &name, bool property)
     {
         auto parts = name.split('.');
@@ -861,7 +964,15 @@ private:
         {
             const auto binding = globals.constFind(name.text);
             if (binding != globals.cend())
+            {
+                if (!function)
+                {
+                    const auto *visible = find(name.text);
+                    if (!visible || !visible->binding.global)
+                        fail(name.location, QString("Global variable '%1' is not declared yet.").arg(name.text));
+                }
                 return *binding;
+            }
             fail(name.location, QString("Unknown global variable '%1'.").arg(name.text));
         }
 
@@ -894,10 +1005,19 @@ private:
             validateExpression(*child);
 
         const Accessors *accessors = nullptr;
-        if (expression.kind == E::Call)
+        if (expression.kind == E::Call || expression.kind == E::ExtensionCall)
         {
-            const auto &target = *expression.children.front();
-            if (target.kind == E::Name && target.binding.function)
+            auto &target = *expression.callee;
+            validateExpression(target);
+            for (auto &argument : expression.arguments)
+                validateExpression(*argument.value);
+            if (expression.kind == E::ExtensionCall)
+            {
+                expression.extensionTargets = extensions.value(expression.token.text);
+                if (expression.extensionTargets.isEmpty())
+                    fail(expression.token.location, QString("Unknown extension '%1'.").arg(expression.token.text));
+            }
+            else if (target.kind == E::Name && target.binding.function)
             {
                 const auto &function = *target.binding.function;
                 checkCall(expression, function, needsValue);
@@ -936,6 +1056,7 @@ private:
             if (bare && nested.returnsValue)
                 fail(nested.name.location, "A function cannot mix bare and value returns.");
             declare(nested.name, {-1, false, &nested});
+            registerExtensions(nested);
         }
         if (declaration)
         {
@@ -947,6 +1068,14 @@ private:
         }
         for (auto &statement : block)
             validateStatement(statement);
+        for (const auto &statement : block)
+        {
+            if (!statement.function || statement.function->extensionTypes.isEmpty())
+                continue;
+            auto &targets = extensions[statement.function->name.text];
+            for (const auto type : statement.function->extensionTypes)
+                targets.remove(static_cast<int>(type));
+        }
         scopes.pop_back();
     }
 
@@ -1035,6 +1164,7 @@ private:
     QSet<QString> namespaceRoots;
     QSet<QString> registeredNames;
     QHash<QString, Binding> qualifiedHosts;
+    QHash<QString, ExtensionTargets> extensions;
     const Function *function = nullptr;
     int loopDepth = 0;
     int nextSlot = 0;
@@ -1227,7 +1357,8 @@ private:
         const auto location = target.token.location;
         if (target.kind == E::Name && !target.binding.property)
         {
-            const auto left = op ? read(frame, target.binding, target.token) : Value{};
+            // A global must already exist before the right-hand side can run.
+            const auto left = (op || target.binding.global) ? read(frame, target.binding, target.token) : Value{};
             auto right = evaluate(*statement.expression, frame);
             if (op)
                 right = binaryOperation(*op, left, right, statement.token.location);
@@ -1296,7 +1427,10 @@ private:
                     return evaluate(*children[i + 1], frame);
             }
             return evaluate(*children.back(), frame);
+        case E::TypeTest:
+            return Value::boolean(evaluate(*children[0], frame).type() == expression.testedType);
         case E::Call:
+        case E::ExtensionCall:
             return call(expression, frame, needsValue);
         }
         Q_UNREACHABLE();
@@ -1310,18 +1444,31 @@ private:
     Value call(const Expression &expression, Frame &frame, bool needsValue)
     {
         const auto location = expression.token.location;
-        const auto target = evaluate(*expression.children[0], frame);
-        const auto *reference = target.getIf<std::shared_ptr<const FunctionReference>>();
-        const auto *bound = reference ? functions.value(reference->get()) : nullptr;
-        if (!bound)
-            fail(location, "Expected a non-null function reference from this execution.");
+        const auto target = evaluate(*expression.callee, frame);
+        const bool extension = expression.kind == E::ExtensionCall;
+        const Function *bound;
+        if (extension)
+        {
+            bound = expression.extensionTargets.value(static_cast<int>(target.type()));
+            if (!bound)
+                fail(location, QString("Extension '%1' does not support this receiver type.").arg(expression.token.text));
+        }
+        else
+        {
+            const auto *reference = target.getIf<std::shared_ptr<const FunctionReference>>();
+            bound = reference ? functions.value(reference->get()) : nullptr;
+            if (!bound)
+                fail(location, "Expected a non-null function reference from this execution.");
+        }
         const auto &function = *bound;
         checkCall(expression, function, needsValue);
 
         QList<Value> arguments;
-        arguments.reserve(expression.labels.size());
-        for (size_t i = 1; i < expression.children.size(); ++i)
-            arguments.append(evaluate(*expression.children[i], frame));
+        arguments.reserve(expression.arguments.size() + (extension ? 1 : 0));
+        if (extension)
+            arguments.append(target);
+        for (const auto &argument : expression.arguments)
+            arguments.append(evaluate(*argument.value, frame));
 
         if (function.host)
         {
@@ -1542,6 +1689,7 @@ QString run(const QString &source, const QList<HostFunction> &hostFunctions,
             Function function;
             function.name = {K::Identifier, {}, binding.name};
             function.host = &binding;
+            function.extensionTypes = binding.extensionTypes;
             function.returnsValue = binding.returnsValue;
             for (const auto &parameter : binding.parameters)
                 function.parameters.push_back({{K::Identifier, {}, parameter}, {}});
