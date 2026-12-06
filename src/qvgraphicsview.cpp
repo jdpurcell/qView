@@ -4,6 +4,7 @@
 #include "qvmovie.h"
 #include "qvcocoafunctions.h"
 #include <QWheelEvent>
+#include <QContextMenuEvent>
 #include <QGraphicsPixmapItem>
 #include <QGraphicsScene>
 #include <QSettings>
@@ -493,6 +494,14 @@ void QVGraphicsView::executeClickAction(const Qv::ViewportClickAction action, co
 }
 
 #ifdef COCOA_LOADED
+void QVGraphicsView::showTouchContextMenu(const QPoint position)
+{
+    endTouchDrag();
+    resetDragState();
+    QContextMenuEvent event(QContextMenuEvent::Other, position, viewport()->mapToGlobal(position));
+    QApplication::sendEvent(viewport(), &event);
+}
+
 void QVGraphicsView::beginTouchDrag(Qt::KeyboardModifiers modifiers)
 {
     resetDragState();

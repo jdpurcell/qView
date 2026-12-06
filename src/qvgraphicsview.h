@@ -28,6 +28,7 @@ public:
     void beginTouchDrag(Qt::KeyboardModifiers modifiers);
     void updateTouchDrag(const QPoint delta);
     void endTouchDrag();
+    void showTouchContextMenu(const QPoint position);
 #endif
 
     struct SwipeData

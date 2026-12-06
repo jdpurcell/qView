@@ -25,6 +25,7 @@
 - (void)handlePan:(NSPanGestureRecognizer *)gesture;
 - (void)cancelDrag;
 - (void)handleDoubleTap:(NSClickGestureRecognizer *)gesture;
+- (void)handlePress:(NSPressGestureRecognizer *)gesture;
 @end
 
 @implementation QVTouchDragRecognizer
@@ -112,6 +113,22 @@
     graphicsView->executeDoubleClickAction(position, QGuiApplication::queryKeyboardModifiers());
 }
 
+- (void)handlePress:(NSPressGestureRecognizer *)gesture
+{
+    if (!graphicsView || gesture.state != NSGestureRecognizerStateBegan)
+        return;
+    [self cancelDrag];
+    NSPoint point = [gesture locationInView:self.view];
+    if (!self.view.isFlipped)
+        point.y = NSHeight(self.view.bounds) - point.y;
+    const QPoint position = graphicsView->viewport()->mapFrom(graphicsView->window(), QPointF(point.x, point.y).toPoint());
+    // Open after AppKit finishes recognizing the press and cancels compatibility gestures.
+    QTimer::singleShot(0, graphicsView, [view = graphicsView, position] {
+        if (view)
+            view->showTouchContextMenu(position);
+    });
+}
+
 - (void)cancelDrag
 {
     if (dragging && graphicsView)
@@ -132,12 +149,21 @@ public:
         doubleTapRecognizer.buttonMask = 0;
         doubleTapRecognizer.allowedTouchTypes = NSTouchTypeMaskDirect;
         doubleTapRecognizer.delegate = recognizer;
+        pressRecognizer = [[NSPressGestureRecognizer alloc] initWithTarget:recognizer action:@selector(handlePress:)];
+        pressRecognizer.numberOfTouchesRequired = 1;
+        pressRecognizer.buttonMask = 0;
+        pressRecognizer.allowedTouchTypes = NSTouchTypeMaskDirect;
+        pressRecognizer.delegate = recognizer;
         view->installEventFilter(this);
     }
 
     ~QVTouchDragBridge() override
     {
         // The graphics-view members may already be destroyed; do not call back into it.
+        pressRecognizer.target = nil;
+        pressRecognizer.delegate = nil;
+        [pressRecognizer.view removeGestureRecognizer:pressRecognizer];
+        [pressRecognizer release];
         doubleTapRecognizer.target = nil;
         doubleTapRecognizer.delegate = nil;
         [doubleTapRecognizer.view removeGestureRecognizer:doubleTapRecognizer];
@@ -168,6 +194,7 @@ private:
     void detach()
     {
         [recognizer cancelDrag];
+        [pressRecognizer.view removeGestureRecognizer:pressRecognizer];
         [doubleTapRecognizer.view removeGestureRecognizer:doubleTapRecognizer];
         [recognizer.view removeGestureRecognizer:recognizer];
     }
@@ -190,6 +217,7 @@ private:
             detach();
             [view addGestureRecognizer:recognizer];
             [view addGestureRecognizer:doubleTapRecognizer];
+            [view addGestureRecognizer:pressRecognizer];
         }
     }
 
@@ -197,6 +225,7 @@ private:
     QPointer<QWindow> nativeWindow;
     QVTouchDragRecognizer *recognizer;
     NSClickGestureRecognizer *doubleTapRecognizer;
+    NSPressGestureRecognizer *pressRecognizer;
 };
 #endif
 
