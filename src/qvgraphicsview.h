@@ -12,6 +12,7 @@
 #include <QMimeData>
 #include <QDir>
 #include <QTimer>
+#include <QScopedPointer>
 #include <QFileInfo>
 
 class MainWindow;
@@ -22,6 +23,12 @@ class QVGraphicsView : public QGraphicsView
 
 public:
     QVGraphicsView(QWidget *parent = nullptr);
+
+#ifdef COCOA_LOADED
+    void beginTouchDrag(Qt::KeyboardModifiers modifiers);
+    void updateTouchDrag(const QPoint delta);
+    void endTouchDrag();
+#endif
 
     struct SwipeData
     {
@@ -248,6 +255,7 @@ private:
     Qt::MouseButton pressedMouseButton {Qt::MouseButton::NoButton};
     Qt::KeyboardModifiers mousePressModifiers {Qt::KeyboardModifier::NoModifier};
     bool isDelayingDrag {false};
+    bool isTouchDragActive {false};
     bool isLastMousePosDubious {false};
     bool isSystemWindowDragActive {false};
     QPoint lastMousePos;
@@ -264,6 +272,10 @@ private:
     int turboNavInterval {0};
 
     const int startDragDistance {3};
+#ifdef COCOA_LOADED
+    // Destroy the native bridge before the view's members and QWidget base.
+    QScopedPointer<QObject> touchDragBridge;
+#endif
 };
 Q_DECLARE_METATYPE(QVGraphicsView::SwipeData)
 #endif // QVGRAPHICSVIEW_H

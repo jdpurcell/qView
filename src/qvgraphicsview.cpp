@@ -61,6 +61,9 @@ QVGraphicsView::QVGraphicsView(QWidget *parent) : QGraphicsView(parent)
     // Connect to settings signal
     connect(&qvApp->getSettingsManager(), &SettingsManager::settingsUpdated, this, [this]{settingsUpdated(false);});
     settingsUpdated(true);
+#ifdef COCOA_LOADED
+    touchDragBridge.reset(QVCocoaFunctions::installTouchDrag(this));
+#endif
 }
 
 // Events
@@ -119,6 +122,9 @@ void QVGraphicsView::dragLeaveEvent(QDragLeaveEvent *event)
 
 void QVGraphicsView::mousePressEvent(QMouseEvent *event)
 {
+    if (isTouchDragActive)
+        return;
+
     const auto initializeDrag = [this, event](const Qv::ViewportDragAction action, const bool delayStart = false) {
         pressedMouseButton = event->button();
         mousePressModifiers = event->modifiers();
@@ -187,6 +193,9 @@ void QVGraphicsView::mousePressEvent(QMouseEvent *event)
 
 void QVGraphicsView::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (isTouchDragActive)
+        return;
+
     if (pressedMouseButton != Qt::NoButton)
     {
         // If some other button initiated the drag, ignore this button release
@@ -209,6 +218,9 @@ void QVGraphicsView::mouseReleaseEvent(QMouseEvent *event)
 
 void QVGraphicsView::mouseMoveEvent(QMouseEvent *event)
 {
+    if (isTouchDragActive)
+        return;
+
     setCursorVisible(true);
 
     if (pressedMouseButton != Qt::NoButton)
@@ -253,6 +265,9 @@ void QVGraphicsView::mouseMoveEvent(QMouseEvent *event)
 
 void QVGraphicsView::mouseDoubleClickEvent(QMouseEvent *event)
 {
+    if (isTouchDragActive)
+        return;
+
     if (event->button() == Qt::MouseButton::LeftButton)
     {
         const bool isAltAction = event->modifiers().testFlag(Qt::ControlModifier);
@@ -327,12 +342,19 @@ void QVGraphicsView::focusInEvent(QFocusEvent *event)
 void QVGraphicsView::focusOutEvent(QFocusEvent *event)
 {
     cancelTurboNav();
+#ifdef COCOA_LOADED
+    endTouchDrag();
+#endif
 
     QGraphicsView::focusOutEvent(event);
 }
 
 void QVGraphicsView::wheelEvent(QWheelEvent *event)
 {
+    // Do not also apply compatibility scrolling while a native touch drag owns input.
+    if (isTouchDragActive)
+        return;
+
     const QPoint eventPos = event->position().toPoint();
     const bool isAltAction = event->modifiers().testFlag(Qt::ControlModifier);
     const Qv::ViewportScrollAction horizontalAction = isAltAction ? altHorizontalScrollAction : horizontalScrollAction;
@@ -470,6 +492,34 @@ void QVGraphicsView::executeClickAction(const Qv::ViewportClickAction action, co
             mainWindow->toggleTitlebarHidden();
     }
 }
+
+#ifdef COCOA_LOADED
+void QVGraphicsView::beginTouchDrag(Qt::KeyboardModifiers modifiers)
+{
+    resetDragState();
+    isTouchDragActive = true;
+    mousePressModifiers = modifiers;
+    // No physical button is pressed: MoveWindow uses executeDragAction's fallback.
+    startDragAction(modifiers.testFlag(Qt::ControlModifier) ? altDragAction : dragAction);
+}
+
+void QVGraphicsView::updateTouchDrag(const QPoint delta)
+{
+    if (!isTouchDragActive)
+        return;
+    bool isMovingWindow = false;
+    executeDragAction(mousePressModifiers.testFlag(Qt::ControlModifier) ? altDragAction : dragAction,
+                      delta, isMovingWindow);
+}
+
+void QVGraphicsView::endTouchDrag()
+{
+    if (isTouchDragActive) {
+        isTouchDragActive = false;
+        resetDragState();
+    }
+}
+#endif
 
 void QVGraphicsView::startDragAction(const Qv::ViewportDragAction action)
 {

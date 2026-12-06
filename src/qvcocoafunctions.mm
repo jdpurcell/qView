@@ -1,6 +1,9 @@
 #include "actionmanager.h"
 #include "qvapplication.h"
 #include "qvcocoafunctions.h"
+#include "qvgraphicsview.h"
+#include <QPointer>
+#include <QPlatformSurfaceEvent>
 
 #include <QUrl>
 #include <QDebug>
@@ -9,6 +12,179 @@
 
 #import <Cocoa/Cocoa.h>
 #include <notify.h>
+
+#if defined(COCOA_LOADED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+// Only the one-finger drag is native; taps and pinch keep their existing Qt paths.
+@interface QVTouchDragRecognizer : NSPanGestureRecognizer <NSGestureRecognizerDelegate>
+{
+    QPointer<QVGraphicsView> graphicsView;
+    QPoint lastScreenPosition;
+    bool dragging;
+}
+- (instancetype)initWithGraphicsView:(QVGraphicsView *)view;
+- (void)handlePan:(NSPanGestureRecognizer *)gesture;
+- (void)cancelDrag;
+@end
+
+@implementation QVTouchDragRecognizer
+- (instancetype)initWithGraphicsView:(QVGraphicsView *)view
+{
+    self = [super initWithTarget:nil action:nil];
+    if (self) {
+        graphicsView = view;
+        dragging = false;
+        self.target = self;
+        self.action = @selector(handlePan:);
+        self.delegate = self;
+        self.buttonMask = 0;
+        self.allowedTouchTypes = NSTouchTypeMaskDirect;
+        if (@available(macOS 27.0, *)) {
+            self.minimumNumberOfTouches = 1;
+            self.maximumNumberOfTouches = 1;
+        }
+    }
+    return self;
+}
+
+- (BOOL)gestureRecognizer:(NSGestureRecognizer *)gesture shouldAttemptToRecognizeWithEvent:(NSEvent *)event
+{
+    Q_UNUSED(gesture);
+    Q_UNUSED(event);
+    return NO; // Physical mouse and trackpad events stay with Qt.
+}
+
+- (BOOL)gestureRecognizer:(NSGestureRecognizer *)gesture shouldReceiveTouch:(NSTouch *)touch
+{
+    Q_UNUSED(gesture);
+    if (!graphicsView || !graphicsView->isVisible() || touch.type != NSTouchTypeDirect)
+        return NO;
+    if (dragging)
+        return YES; // Receive a second finger even outside the viewport so it cancels the pan.
+    NSPoint point = [touch locationInView:self.view];
+    if (!self.view.isFlipped)
+        point.y = NSHeight(self.view.bounds) - point.y;
+    const QPoint windowPoint = QPointF(point.x, point.y).toPoint();
+    return graphicsView->window()->childAt(windowPoint) == graphicsView->viewport();
+}
+
+- (BOOL)gestureRecognizer:(NSGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(NSGestureRecognizer *)other
+{
+    Q_UNUSED(gesture);
+    return [other isKindOfClass:[NSMagnificationGestureRecognizer class]] ||
+           [other isKindOfClass:[NSRotationGestureRecognizer class]];
+}
+
+- (void)handlePan:(NSPanGestureRecognizer *)gesture
+{
+    if (!graphicsView)
+        return;
+    if (gesture.state == NSGestureRecognizerStateCancelled || gesture.state == NSGestureRecognizerStateFailed) {
+        [self cancelDrag];
+        return;
+    }
+
+    // Screen-space logical points avoid Retina scaling and jumps when moving the window.
+    const NSPoint screenPoint = [self.view.window convertPointToScreen:[gesture locationInView:nil]];
+    const QPoint position = QPointF(screenPoint.x, -screenPoint.y).toPoint();
+    if (gesture.state == NSGestureRecognizerStateBegan) {
+        const NSPoint translation = [gesture translationInView:nil];
+        lastScreenPosition = QPointF(screenPoint.x - translation.x, -screenPoint.y + translation.y).toPoint();
+        graphicsView->beginTouchDrag(QGuiApplication::queryKeyboardModifiers());
+        dragging = true;
+    }
+    if (dragging) {
+        graphicsView->updateTouchDrag(position - lastScreenPosition);
+        lastScreenPosition = position;
+    }
+    if (gesture.state == NSGestureRecognizerStateEnded)
+        [self cancelDrag];
+}
+
+- (void)cancelDrag
+{
+    if (dragging && graphicsView)
+        graphicsView->endTouchDrag();
+    dragging = false;
+}
+@end
+
+class QVTouchDragBridge : public QObject
+{
+public:
+    explicit QVTouchDragBridge(QVGraphicsView *view) : QObject(view), graphicsView(view)
+    {
+        recognizer = [[QVTouchDragRecognizer alloc] initWithGraphicsView:view];
+        view->installEventFilter(this);
+    }
+
+    ~QVTouchDragBridge() override
+    {
+        // The graphics-view members may already be destroyed; do not call back into it.
+        recognizer.target = nil;
+        [recognizer.view removeGestureRecognizer:recognizer];
+        [recognizer release];
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == graphicsView && event->type() == QEvent::Hide) {
+            detach();
+        } else if ((watched == graphicsView && (event->type() == QEvent::Show || event->type() == QEvent::ParentChange)) ||
+                   (watched == nativeWindow && event->type() == QEvent::PlatformSurface)) {
+            if (event->type() == QEvent::PlatformSurface &&
+                static_cast<QPlatformSurfaceEvent *>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
+                detach();
+            } else {
+                QTimer::singleShot(0, this, [this] { attach(); });
+            }
+        }
+        return false;
+    }
+
+private:
+    void detach()
+    {
+        [recognizer cancelDrag];
+        [recognizer.view removeGestureRecognizer:recognizer];
+    }
+
+    void attach()
+    {
+        if (!graphicsView->isVisible())
+            return;
+        QWindow *window = graphicsView->window()->windowHandle();
+        if (!window)
+            return;
+        if (nativeWindow != window) {
+            if (nativeWindow)
+                nativeWindow->removeEventFilter(this);
+            nativeWindow = window;
+            window->installEventFilter(this);
+        }
+        NSView *view = reinterpret_cast<NSView *>(window->winId());
+        if (recognizer.view != view) {
+            detach();
+            [view addGestureRecognizer:recognizer];
+        }
+    }
+
+    QVGraphicsView *graphicsView;
+    QPointer<QWindow> nativeWindow;
+    QVTouchDragRecognizer *recognizer;
+};
+#endif
+
+QObject *QVCocoaFunctions::installTouchDrag(QVGraphicsView *view)
+{
+#if defined(COCOA_LOADED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+    if (@available(macOS 27.0, *))
+        return new QVTouchDragBridge(view);
+#else
+    Q_UNUSED(view);
+#endif
+    return nullptr;
+}
 
 static void hideMenuShortcuts(NSMenu *nativeMenu)
 {

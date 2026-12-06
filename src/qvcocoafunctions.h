@@ -6,9 +6,13 @@
 #include <QWindow>
 #include <QMenu>
 
+class QVGraphicsView;
+
 class QVCocoaFunctions
 {
 public:
+    static QObject *installTouchDrag(QVGraphicsView *view);
+
     static void showMenu(QMenu *menu, const QPoint &point, QWindow *window);
 
     static void setUserDefaults();
