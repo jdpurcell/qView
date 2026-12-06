@@ -255,7 +255,7 @@ private:
     ScrollHelper *scrollHelper;
     AxisLocker scrollAxisLocker;
     Qt::MouseButton pressedMouseButton {Qt::MouseButton::NoButton};
-    Qt::KeyboardModifiers mousePressModifiers {Qt::KeyboardModifier::NoModifier};
+    Qv::ViewportDragAction activeDragAction {Qv::ViewportDragAction::None};
     bool isDelayingDrag {false};
     bool isTouchDragActive {false};
     bool isLastMousePosDubious {false};

@@ -127,14 +127,14 @@ void QVGraphicsView::mousePressEvent(QMouseEvent *event)
 
     const auto initializeDrag = [this, event](const Qv::ViewportDragAction action, const bool delayStart = false) {
         pressedMouseButton = event->button();
-        mousePressModifiers = event->modifiers();
+        activeDragAction = action;
         isDelayingDrag = delayStart;
         isSystemWindowDragActive = false;
         isLastMousePosDubious = event->type() == QEvent::MouseButtonDblClick && QVApplication::isMouseEventSynthesized(event);
         lastMousePos = event->pos();
         setCursorVisible(true);
         if (!isDelayingDrag)
-            startDragAction(action);
+            startDragAction(activeDragAction);
     };
 
     // If a drag is in progress, ignore other button presses if the original button is still
@@ -233,11 +233,6 @@ void QVGraphicsView::mouseMoveEvent(QMouseEvent *event)
         }
 
         const QPoint delta = event->pos() - lastMousePos;
-        const bool isAltAction = mousePressModifiers.testFlag(Qt::ControlModifier);
-        const Qv::ViewportDragAction action =
-            pressedMouseButton == Qt::LeftButton ? (isAltAction ? altDragAction : dragAction) :
-            pressedMouseButton == Qt::MiddleButton ? (isAltAction ? altMiddleDragAction : middleDragAction) :
-            Qv::ViewportDragAction::None;
         if (isDelayingDrag)
         {
             if (isLastMousePosDubious)
@@ -251,10 +246,10 @@ void QVGraphicsView::mouseMoveEvent(QMouseEvent *event)
             if (qMax(qAbs(delta.x()), qAbs(delta.y())) < startDragDistance)
                 return;
             isDelayingDrag = false;
-            startDragAction(action);
+            startDragAction(activeDragAction);
         }
         bool isMovingWindow = false;
-        executeDragAction(action, delta, isMovingWindow);
+        executeDragAction(activeDragAction, delta, isMovingWindow);
         if (!isMovingWindow)
             lastMousePos = event->pos();
         return;
@@ -268,9 +263,11 @@ void QVGraphicsView::mouseDoubleClickEvent(QMouseEvent *event)
     if (isTouchDragActive)
         return;
 
-    if (event->button() == Qt::MouseButton::LeftButton &&
-        executeDoubleClickAction(event->position().toPoint(), event->modifiers()))
-        return;
+    if (event->button() == Qt::MouseButton::LeftButton)
+    {
+        if (executeDoubleClickAction(event->position().toPoint(), event->modifiers()))
+            return;
+    }
 
     // Pass unhandled events to QWidget instead of QGraphicsView otherwise we won't
     // receive a press event for the second click of a double click
@@ -366,13 +363,12 @@ void QVGraphicsView::wheelEvent(QWheelEvent *event)
     const bool hasVerticalAction = verticalAction != Qv::ViewportScrollAction::None;
     if (!hasHorizontalAction && !hasVerticalAction)
         return;
-    const QPoint baseDelta =
-        hasHorizontalAction && !hasVerticalAction ? QPoint(event->angleDelta().x(), 0) :
-        !hasHorizontalAction && hasVerticalAction ? QPoint(0, event->angleDelta().y()) :
-        event->angleDelta();
-    const QPoint effectiveDelta =
-        horizontalAction == verticalAction && Qv::scrollActionIsSelfCompatible(horizontalAction) ? baseDelta :
-        scrollAxisLocker.filterMovement(baseDelta, event->phase(), hasHorizontalAction != hasVerticalAction);
+    const QPoint baseDelta(
+        hasHorizontalAction ? event->angleDelta().x() : 0,
+        hasVerticalAction ? event->angleDelta().y() : 0
+    );
+    const bool useAxisLocker = horizontalAction != verticalAction || !Qv::scrollActionIsSelfCompatible(horizontalAction);
+    const QPoint effectiveDelta = useAxisLocker ? scrollAxisLocker.filterMovement(baseDelta, event->phase(), hasHorizontalAction != hasVerticalAction) : baseDelta;
     const Qv::ViewportScrollAction effectiveAction =
         effectiveDelta.x() != 0 ? horizontalAction :
         effectiveDelta.y() != 0 ? verticalAction :
@@ -501,9 +497,9 @@ void QVGraphicsView::beginTouchDrag(Qt::KeyboardModifiers modifiers)
 {
     resetDragState();
     isTouchDragActive = true;
-    mousePressModifiers = modifiers;
+    activeDragAction = modifiers.testFlag(Qt::ControlModifier) ? altDragAction : dragAction;
     // No physical button is pressed: MoveWindow uses executeDragAction's fallback.
-    startDragAction(modifiers.testFlag(Qt::ControlModifier) ? altDragAction : dragAction);
+    startDragAction(activeDragAction);
 }
 
 void QVGraphicsView::updateTouchDrag(const QPoint delta)
@@ -511,16 +507,15 @@ void QVGraphicsView::updateTouchDrag(const QPoint delta)
     if (!isTouchDragActive)
         return;
     bool isMovingWindow = false;
-    executeDragAction(mousePressModifiers.testFlag(Qt::ControlModifier) ? altDragAction : dragAction,
-                      delta, isMovingWindow);
+    executeDragAction(activeDragAction, delta, isMovingWindow);
 }
 
 void QVGraphicsView::endTouchDrag()
 {
-    if (isTouchDragActive) {
-        isTouchDragActive = false;
-        resetDragState();
-    }
+    if (!isTouchDragActive)
+        return;
+    isTouchDragActive = false;
+    resetDragState();
 }
 #endif
 
@@ -548,7 +543,7 @@ void QVGraphicsView::startDragAction(const Qv::ViewportDragAction action)
 void QVGraphicsView::resetDragState()
 {
     pressedMouseButton = Qt::NoButton;
-    mousePressModifiers = Qt::NoModifier;
+    activeDragAction = Qv::ViewportDragAction::None;
     isDelayingDrag = false;
     isSystemWindowDragActive = false;
     viewport()->setCursor(Qt::ArrowCursor);
