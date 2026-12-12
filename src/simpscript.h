@@ -18,6 +18,8 @@ constexpr qsizetype maxSourceLength = 1024 * 1024;
 enum class Type { Untyped, Number, String, Boolean, Function, Collection };
 
 class FunctionReference;
+class HostCallContext;
+class Interpreter;
 struct Collection;
 struct CollectionDescription;
 using Description = std::shared_ptr<const CollectionDescription>;
@@ -104,6 +106,27 @@ struct HostProperty
     Accessors accessors;
 };
 
+// Context passed to host functions that invoke script or host function
+// references synchronously during the current script execution.
+// Must only be invoked on the thread executing SimpScript::run().
+// Safe to retain beyond the execution; calling invoke() after run() finishes
+// or from another thread reports an error via `error` rather than racing or
+// dereferencing freed state.
+class HostCallContext
+{
+public:
+    HostCallContext() = default;
+
+    Value invoke(const Value &function, const QList<Value> &arguments, QString &error) const;
+
+private:
+    friend class Interpreter;
+    struct State;
+    explicit HostCallContext(std::shared_ptr<State> state) : state(std::move(state)) {}
+
+    std::shared_ptr<State> state;
+};
+
 struct HostFunction
 {
     QString name;
@@ -113,6 +136,9 @@ struct HostFunction
     Description resultDescription = {};
     // An empty list registers only the ordinary call form.
     QList<Type> extensionTypes = {};
+    // Optional callback receiving a HostCallContext for synchronous host-to-script
+    // or host-to-host invocation. Takes precedence over invoke when set.
+    std::function<Value(const QList<Value> &, const HostCallContext &, QString &error)> invokeWithContext = {};
 };
 
 bool isKeyword(const QString &word);

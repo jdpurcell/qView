@@ -1,8 +1,10 @@
 #include "simpscript.h"
 
 #include <QHash>
+#include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QSet>
+#include <QThread>
 
 #include <algorithm>
 
@@ -830,7 +832,7 @@ public:
         for (const auto &host : hosts)
         {
             registerName(host.name.text, false);
-            if (!host.host->invoke)
+            if (!host.host->invoke && !host.host->invokeWithContext)
                 fail({}, QString("Host function '%1' has no callback.").arg(host.name.text));
 
             QSet<QString> parameterNames;
@@ -1239,17 +1241,58 @@ Value binaryOperation(K op, const Value &left, const Value &right, Location loca
     }
 }
 
+}
+
+struct HostCallContext::State
+{
+    Interpreter *interpreter = nullptr;
+    QThread *const thread = QThread::currentThread();
+};
+
 class Interpreter
 {
 public:
     void execute(const Block &script)
     {
+        contextState = std::make_shared<HostCallContext::State>();
+        contextState->interpreter = this;
+        const auto invalidateContext = qScopeGuard([this] { contextState->interpreter = nullptr; });
         Frame frame;
         executeBlock(script, frame);
     }
 
+    Value invokeFromHost(const Value &target, const QList<Value> &arguments, QString &error)
+    {
+        error.clear();
+        const auto location = currentHostCallLocation;
+        try
+        {
+            tick(location);
+            QScopedValueRollback<int> evalDepth(evaluationDepth, evaluationDepth + 1);
+            if (hostReentryDepth >= maxHostReentryDepth)
+                fail(location, QString("Host callback re-entry depth limit exceeded (%1).").arg(maxHostReentryDepth));
+            QScopedValueRollback<int> reentry(hostReentryDepth, hostReentryDepth + 1);
+
+            const auto *reference = target.getIf<std::shared_ptr<const FunctionReference>>();
+            const Function *bound = reference ? functions.value(reference->get()) : nullptr;
+            if (!bound)
+                fail(location, "Expected a non-null function reference from this execution.");
+            if (arguments.size() != static_cast<qsizetype>(bound->parameters.size()))
+                fail(location, QString("'%1' expects %2 argument(s), got %3.")
+                    .arg(bound->name.text).arg(bound->parameters.size()).arg(arguments.size()));
+            return invokeBound(*bound, arguments, location);
+        }
+        catch (const Diagnostic &diagnostic)
+        {
+            error = QString("Line %1, column %2: %3")
+                .arg(diagnostic.location.line).arg(diagnostic.location.column).arg(diagnostic.message);
+            return {};
+        }
+    }
+
 private:
     static constexpr int maxCallDepth = 256;
+    static constexpr int maxHostReentryDepth = 64;
 
     // This tree-walking evaluator also uses the native stack for nested
     // statements and expressions. Keep that protection separate from the
@@ -1470,10 +1513,18 @@ private:
         for (const auto &argument : expression.arguments)
             arguments.append(evaluate(*argument.value, frame));
 
+        return invokeBound(function, arguments, location);
+    }
+
+    Value invokeBound(const Function &function, const QList<Value> &arguments, Location location)
+    {
         if (function.host)
         {
+            QScopedValueRollback<Location> savedLocation(currentHostCallLocation, location);
             QString error;
-            auto result = function.host->invoke(arguments, error);
+            auto result = function.host->invokeWithContext
+                ? function.host->invokeWithContext(arguments, HostCallContext(contextState), error)
+                : function.host->invoke(arguments, error);
             if (!error.isEmpty())
                 fail(location, error);
             return function.returnsValue
@@ -1619,10 +1670,32 @@ private:
     QHash<const Function *, std::shared_ptr<const FunctionReference>> functionReferences;
     QHash<const FunctionReference *, const Function *> functions;
     Frame globals;
+    std::shared_ptr<HostCallContext::State> contextState;
+    Location currentHostCallLocation;
     int callDepth = 0;
+    int hostReentryDepth = 0;
     int evaluationDepth = 0;
     int stepsRemaining = 100000;
 };
+
+Value HostCallContext::invoke(const Value &function, const QList<Value> &arguments, QString &error) const
+{
+    if (!state)
+    {
+        error = QStringLiteral("Cannot invoke a function reference after script execution has ended.");
+        return {};
+    }
+    if (QThread::currentThread() != state->thread)
+    {
+        error = QStringLiteral("HostCallContext::invoke() must be called on the thread executing SimpScript::run().");
+        return {};
+    }
+    if (!state->interpreter)
+    {
+        error = QStringLiteral("Cannot invoke a function reference after script execution has ended.");
+        return {};
+    }
+    return state->interpreter->invokeFromHost(function, arguments, error);
 }
 
 bool isKeyword(const QString &word)
@@ -1643,6 +1716,12 @@ Value Value::fromScalar(const QVariant &value)
     {
     case QMetaType::Bool: return boolean(value.toBool());
     case QMetaType::Int:
+    case QMetaType::UInt:
+    case QMetaType::Long:
+    case QMetaType::ULong:
+    case QMetaType::LongLong:
+    case QMetaType::ULongLong:
+    case QMetaType::Float:
     case QMetaType::Double: return number(value.toDouble());
     case QMetaType::QString: return string(value.toString());
     default: return {};

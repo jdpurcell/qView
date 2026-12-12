@@ -74,6 +74,7 @@ private slots:
     void testHostRegistration();
     void testExtensionsAndTypeTests();
     void testHostCollections();
+    void testHostCallbacksAndFromScalar();
     void testCustomCommand();
 };
 
@@ -1740,6 +1741,205 @@ end
     QVERIFY(migrationError->text().contains("was removed"));
     QVERIFY(migrationError->text().contains("app.@settings"));
     QVERIFY(migrationError->text().contains("href=\"https://github.com/jdpurcell/qView/blob/master/docs/CustomCommands.md\""));
+}
+
+void SimpScriptTests::testHostCallbacksAndFromScalar()
+{
+    // 1. Value::fromScalar handles qint64, qsizetype, unsigned ints, and float
+    const auto i64 = SimpScript::Value::fromScalar(QVariant::fromValue(qint64(5000000000LL)));
+    QCOMPARE(i64.type(), SimpScript::Type::Number);
+    QCOMPARE(*i64.getIf<double>(), 5000000000.0);
+
+    const auto sz = SimpScript::Value::fromScalar(QVariant::fromValue(qsizetype(123456)));
+    QCOMPARE(sz.type(), SimpScript::Type::Number);
+    QCOMPARE(*sz.getIf<double>(), 123456.0);
+
+    const auto u64 = SimpScript::Value::fromScalar(QVariant::fromValue(quint64(9007199254740992ULL)));
+    QCOMPARE(u64.type(), SimpScript::Type::Number);
+    QCOMPARE(*u64.getIf<double>(), 9007199254740992.0);
+
+    const auto flt = SimpScript::Value::fromScalar(QVariant::fromValue(float(2.5f)));
+    QCOMPARE(flt.type(), SimpScript::Type::Number);
+    QCOMPARE(*flt.getIf<double>(), 2.5);
+
+    // 2. Multi-level nested host <-> script invocation and host-to-host invocation
+    QList<double> output;
+    const QList<SimpScript::HostFunction> nestedHosts = {
+        {"emit", {"value"}, [&output](const QList<SimpScript::Value> &args, QString &) {
+            output.append(*args.front().getIf<double>());
+            return SimpScript::Value{};
+        }, false},
+        {"doubleHost", {"x"}, [](const QList<SimpScript::Value> &args, QString &) {
+            return SimpScript::Value::number(*args.front().getIf<double>() * 2.0);
+        }, true},
+        {"callThrough", {"fn", "x"}, {}, true, {}, {},
+            [](const QList<SimpScript::Value> &args, const SimpScript::HostCallContext &ctx, QString &error) {
+                const auto result = ctx.invoke(args[0], {args[1]}, error);
+                if (!error.isEmpty())
+                    return SimpScript::Value{};
+                return SimpScript::Value::number(*result.getIf<double>() + 1.0);
+            }},
+    };
+    const auto nestedError = SimpScript::run(
+        "function level2(n)\n"
+        "    return n * 10 + 2\n"
+        "end\n"
+        "function level1(n)\n"
+        "    return n + 100 + callThrough(level2, n)\n"
+        "end\n"
+        "var outer = 5\n"
+        "emit(outer + callThrough(level1, 3))\n"
+        "emit(callThrough(doubleHost, 20))\n",
+        nestedHosts);
+    QVERIFY2(nestedError.isEmpty(), qPrintable(nestedError));
+    QCOMPARE(output, (QList<double>{142.0, 41.0}));
+
+    // 3. Host catches a failed reentrant script invocation and invokes a fallback while outer foreach survives
+    output.clear();
+    auto makeListDesc = []() {
+        auto desc = std::make_shared<SimpScript::CollectionDescription>();
+        desc->enumerate = [](const SimpScript::Collection &col, QString &) -> SimpScript::Enumerator {
+            auto items = std::static_pointer_cast<QList<double>>(col.state);
+            auto index = std::make_shared<qsizetype>(0);
+            return [items, index](QString &) -> std::optional<SimpScript::Value> {
+                if (*index >= items->size())
+                    return std::nullopt;
+                return SimpScript::Value::number(items->at((*index)++));
+            };
+        };
+        return desc;
+    };
+    const auto listDesc = makeListDesc();
+    auto outerCol = std::make_shared<const SimpScript::Collection>(SimpScript::Collection{
+        listDesc, std::make_shared<QList<double>>(QList<double>{10.0, 20.0})
+    });
+    auto innerCol = std::make_shared<const SimpScript::Collection>(SimpScript::Collection{
+        listDesc, std::make_shared<QList<double>>(QList<double>{1.0, 2.0})
+    });
+    bool caughtInner = false;
+    const QList<SimpScript::HostProperty> recoverProps = {
+        {"app.@outer", {[outerCol](const SimpScript::Collection *, const SimpScript::Value &, QString &) {
+            return SimpScript::Value::collection(outerCol);
+        }, {}, listDesc}},
+        {"app.@inner", {[innerCol](const SimpScript::Collection *, const SimpScript::Value &, QString &) {
+            return SimpScript::Value::collection(innerCol);
+        }, {}, listDesc}},
+    };
+    const QList<SimpScript::HostFunction> recoverHosts = {
+        {"emit", {"value"}, [&output](const QList<SimpScript::Value> &args, QString &) {
+            output.append(*args.front().getIf<double>());
+            return SimpScript::Value{};
+        }, false},
+        {"tryThenFallback", {"failing", "fallback", "x"}, {}, true, {}, {},
+            [&caughtInner](const QList<SimpScript::Value> &args, const SimpScript::HostCallContext &ctx, QString &error) {
+                QString innerError;
+                ctx.invoke(args[0], {}, innerError);
+                if (!innerError.isEmpty())
+                    caughtInner = true;
+                return ctx.invoke(args[1], {args[2]}, error);
+            }},
+    };
+    const auto recoverError = SimpScript::run(
+        "function boom()\n"
+        "    foreach y in app.@inner\n"
+        "        var bad = -null\n"
+        "    end\n"
+        "    return 0\n"
+        "end\n"
+        "function recover(v)\n"
+        "    return v * 2\n"
+        "end\n"
+        "var sum = 0\n"
+        "foreach x in app.@outer\n"
+        "    sum += x + tryThenFallback(boom, recover, x)\n"
+        "end\n"
+        "emit(sum)\n",
+        recoverHosts, recoverProps);
+    QVERIFY2(recoverError.isEmpty(), qPrintable(recoverError));
+    QVERIFY(caughtInner);
+    QCOMPARE(output, (QList<double>{90.0}));
+
+    // 4. Host re-entry depth limit stops both host->script->host and host->host recursion
+    const QList<SimpScript::HostFunction> reentryHosts = {
+        {"reenter", {"fn"}, {}, true, {}, {},
+            [](const QList<SimpScript::Value> &args, const SimpScript::HostCallContext &ctx, QString &error) {
+                return ctx.invoke(args[0], {args[0]}, error);
+            }},
+    };
+    const auto bounceError = SimpScript::run(
+        "function bounce(f)\n"
+        "    return reenter(f)\n"
+        "end\n"
+        "bounce(bounce)\n",
+        reentryHosts);
+    QVERIFY(bounceError.contains("Host callback re-entry depth limit exceeded"));
+
+    const auto hostToHostError = SimpScript::run("reenter(reenter)\n", reentryHosts);
+    QVERIFY(hostToHostError.contains("Host callback re-entry depth limit exceeded"));
+
+    // 5. Retained HostCallContext fails gracefully after run() finishes, and foreign/bad targets fail
+    SimpScript::HostCallContext escapedContext;
+    SimpScript::Value escapedRef;
+    const QList<SimpScript::HostFunction> captureHosts = {
+        {"capture", {"fn"}, {}, false, {}, {},
+            [&escapedContext, &escapedRef](const QList<SimpScript::Value> &args, const SimpScript::HostCallContext &ctx, QString &) {
+                escapedContext = ctx;
+                escapedRef = args[0];
+                return SimpScript::Value{};
+            }},
+    };
+    QVERIFY(SimpScript::run("function noop()\nend\ncapture(noop)\n", captureHosts).isEmpty());
+    QString expiredError;
+    escapedContext.invoke(escapedRef, {}, expiredError);
+    QVERIFY(expiredError.contains("ended"));
+
+    const QList<SimpScript::HostFunction> foreignHosts = {
+        {"invoke", {"fn"}, {}, false, {}, {},
+            [](const QList<SimpScript::Value> &args, const SimpScript::HostCallContext &ctx, QString &error) {
+                ctx.invoke(args[0], {}, error);
+                return SimpScript::Value{};
+            }},
+        {"foreign", {}, [&escapedRef](const QList<SimpScript::Value> &, QString &) {
+            return escapedRef;
+        }, true},
+    };
+    QVERIFY(SimpScript::run("invoke(foreign())\n", foreignHosts).contains("function reference from this execution"));
+    QVERIFY(SimpScript::run("invoke(123)\n", foreignHosts).contains("function reference from this execution"));
+
+    // 6. Calling HostCallContext::invoke() from another thread is rejected cleanly
+    QString wrongThreadError;
+    const QList<SimpScript::HostFunction> threadHosts = {
+        {"invokeFromWorker", {"fn"}, {}, false, {}, {},
+            [&wrongThreadError](const QList<SimpScript::Value> &args, const SimpScript::HostCallContext &ctx, QString &) {
+                QThread *worker = QThread::create([ctx, fn = args[0], &wrongThreadError]() {
+                    ctx.invoke(fn, {}, wrongThreadError);
+                });
+                worker->start();
+                worker->wait();
+                delete worker;
+                return SimpScript::Value{};
+            }},
+    };
+    QVERIFY(SimpScript::run("function noop()\nend\ninvokeFromWorker(noop)\n", threadHosts).isEmpty());
+    QVERIFY(wrongThreadError.contains("thread executing SimpScript::run()"));
+
+    // 7. Forwarded callback errors preserve both the outer host call site and inner script failure location
+    const QList<SimpScript::HostFunction> forwardHosts = {
+        {"forward", {"fn"}, {}, false, {}, {},
+            [](const QList<SimpScript::Value> &args, const SimpScript::HostCallContext &ctx, QString &error) {
+                ctx.invoke(args[0], {}, error);
+                return SimpScript::Value{};
+            }},
+    };
+    const auto forwardedError = SimpScript::run(
+        "function boom()\n"
+        "    var bad = -null\n"
+        "end\n"
+        "forward(boom)\n",
+        forwardHosts);
+    QVERIFY2(forwardedError.startsWith("Line 4, column 8:"), qPrintable(forwardedError));
+    QVERIFY2(forwardedError.contains("Line 2, column 15:"), qPrintable(forwardedError));
+    QVERIFY(forwardedError.contains("Expected a non-null number."));
 }
 
 class ShortcutTests : public QObject
