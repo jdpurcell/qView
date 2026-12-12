@@ -2,6 +2,12 @@
 QT += core gui network widgets svg
 linux:QT += dbus
 
+# Reserve 4 MiB of stack for deeply nested script evaluation
+win32 {
+    msvc: QMAKE_LFLAGS += /STACK:4194304
+    mingw: QMAKE_LFLAGS += -Wl,--stack,4194304
+}
+
 SOURCES += \
     $$PWD/main.cpp \
     $$PWD/mainwindow.cpp \
